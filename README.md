@@ -1,10 +1,9 @@
 # Inside Sales: activation and early cancellation signals
 
-This page shows the Inside Sales dashboard (new customer activation, welcome calls and early cancellation signals).
+Dashboard for the Inside Sales team: new customer activation, welcome calls and early cancellation signals.
 
-The dashboard itself runs on Google Apps Script and reads the Google Sheets with the owner's access. It opens only for
-people signed in with a company Google account. This repository holds no data: `index.html` just shows the Apps Script
-web app, whose address is set in `APP_URL` in that file.
+The page loads its numbers live from a Google Apps Script data service, which reads the source Google Sheets
+with the owner's access. Every request needs the team's access key. This repository holds no data and no key:
+each person enters the key once (it is saved in their browser), or opens a link ending in `#key=…`.
 
-If the page stays blank or asks you to sign in, use the **Open the dashboard directly** link at the top: some browsers
-block Google sign-in inside an embedded page.
+If the page says the key did not work, ask the dashboard owner for the current key.

@@ -1,44 +1,1260 @@
 <!DOCTYPE html>
-<html lang="en">
+<html>
 <head>
+<meta name="robots" content="noindex, nofollow">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex, nofollow">
 <title>Inside Sales: activation and early cancellation signals</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #faf9f5; color: #1f1e1d; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
-  body { display: flex; flex-direction: column; }
-  header { display: flex; align-items: center; gap: 12px; padding: 8px 20px; border-bottom: 1px solid #e5e3da; font-size: 13px; }
-  header b { font-weight: 600; }
-  header .help { margin-left: auto; color: #73726c; }
-  header a { color: #1f1e1d; }
-  iframe { flex: 1 1 auto; width: 100%; border: 0; }
-  .empty { margin: 48px auto; max-width: 560px; padding: 0 20px; line-height: 1.5; }
+:root { --color-fg: #1f1e1d; --color-fg-muted: #73726c; --color-bg: #faf9f5; --color-panel: #fff; --color-border-line: #e5e3da; --color-ok: #2f7d4f; --color-bad: #b3261e; --color-warn: #a4600a;
+  --cds-gap-sm: 8px; --cds-gap-md: 14px; --cds-gap-lg: 22px; --cds-pad-sm: 10px; --cds-pad-md: 14px; --cds-pad-lg: 20px; --cds-radius: 8px;
+  --cds-font-size-caption: 12.5px; --cds-font-size-body: 14px; --cds-font-size-title: 26px; --cds-font-weight-medium: 600;
+  --font-anthropic-sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; --font-anthropic-serif: Georgia, serif;
+  --cds-surface-popover: #fff; --cds-border: #ddd; --cds-shadow-popover: 0 8px 28px rgba(0, 0, 0, .14); }
+html, body { margin: 0; background: var(--color-bg); color: var(--color-fg); font-family: var(--font-anthropic-sans); font-size: var(--cds-font-size-body); }
+body { padding: 12px 20px 24px; }
+.dash-select { font: inherit; font-size: var(--cds-font-size-caption); padding: 6px 8px; border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); background: var(--color-panel); color: var(--color-fg); }
+.app-bar { display: flex; align-items: center; justify-content: flex-end; gap: 12px; font-size: 12px; color: var(--color-fg-muted); min-height: 24px; }
+.app-bar button { font: inherit; font-size: 12px; background: var(--color-panel); color: var(--color-fg); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: 4px 10px; cursor: pointer; }
+.app-bar button:disabled { opacity: .5; cursor: default; }
+.app-err { color: var(--color-bad); }
+.key-gate { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: var(--color-bg); }
+.key-gate[hidden] { display: none; }
+.key-gate form { width: min(420px, 90vw); background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); display: flex; flex-direction: column; gap: 12px; }
+.key-gate h1 { font-size: 17px; margin: 0; }
+.key-gate p { margin: 0; font-size: 13px; color: var(--color-fg-muted); line-height: 1.45; }
+.key-gate input { font: inherit; padding: 8px 10px; border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); }
+.key-gate button { font: inherit; font-weight: 600; padding: 8px 12px; border: 0; border-radius: var(--cds-radius); background: var(--color-fg); color: var(--color-bg); cursor: pointer; }
+.key-gate .app-err:empty { display: none; }
 </style>
+<script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
+<script>
+// Stand-in for the Claude dashboard runtime: loads each dataset from the Apps Script data service
+// (Code.gs) with the team's access key, runs the calculations in order and redraws on new data.
+// The key is never stored in this repository: each person enters it once, or opens a link ending in #key=…
+(() => {
+  const L = {}, C = {}, D = {}, R = {}, params = {};
+  const SHEETS = ['new_customers', 'clm_calls', 'bot_calls', 'daily_activity', 'onboarding', 'cancel_data'];
+  const ROWS = { clm_remark: ['clm', 'clm_row'], bot_remark: ['bot', 'bot_row'] };
+  const TITLES = { new_customers: 'New customers', clm_calls: 'CLM calls', bot_calls: 'BOT calls', daily_activity: 'Daily activity', onboarding: 'Onboarding Sheet', cancel_data: 'Cancellation data' };
+  const API = 'https://script.google.com/macros/s/AKfycbw1k5szZzgmoBoGtra7aLaJmqK6k_HylU7-oogip02z1lMPsDWS79MqatEoq8lZ27Hg/exec';
+  const KEY_STORE = 'insideSalesDashKey';
+  const keyFromLink = /^#key=([A-Za-z0-9]+)$/.exec(location.hash);
+  if (keyFromLink) { localStorage.setItem(KEY_STORE, keyFromLink[1]); history.replaceState(null, '', location.pathname + location.search); }
+  // A key link opened on a page that is already open only changes the address's ending: start again with the new key
+  window.addEventListener('hashchange', () => { if (/^#key=[A-Za-z0-9]+$/.test(location.hash)) location.reload(); });
+  const ARGS = { getDataset: ['name'], getCallRow: ['kind', 'row'] };
+  let keyRejected = false;
+  const run = (fn, ...args) => {
+    const q = new URLSearchParams({ action: fn, key: localStorage.getItem(KEY_STORE) || '' });
+    ARGS[fn].forEach((k, i) => q.set(k, args[i]));
+    return fetch(API + '?' + q).then((r) => {
+      if (!r.ok) throw new Error('The data service answered ' + r.status);
+      return r.json();
+    }, () => { throw new Error('Could not reach the data service. Check your connection.'); }).then((res) => {
+      if (res && res.ok) return res.data;
+      if (res && res.error === 'bad_key') { if (!keyRejected) { keyRejected = true; askKey('That access key did not work. Check it and try again.'); } throw new Error('Access key not accepted'); }
+      throw new Error((res && res.error) || 'No answer from the data service');
+    });
+  };
+  const askKey = (msg) => {
+    const g = document.getElementById('key-gate');
+    localStorage.removeItem(KEY_STORE);
+    document.getElementById('key-msg').textContent = msg || '';
+    g.hidden = false;
+    document.getElementById('key-input').focus();
+  };
+  // Picked columns come back as plain lists; the page's loaders read them in the Sheets API's shape.
+  const toAnswer = (p) => (p && p.columns
+    ? { sheets: [{ data: p.columns.map((col) => ({ rowData: col.map((v) => ({ values: [{ formattedValue: v === '' ? undefined : v }] })) })) }] }
+    : p);
+  const unwrap = (out) => (out && Array.isArray(out.rows) ? out.rows : out);
+  const errText = (e) => String((e && e.message) || e || 'Unknown error');
+
+  const drawEl = (name, el) => {
+    const g = D[name];
+    if (!g) return;
+    try {
+      if (typeof g === 'function') g(el);
+      else {
+        if (!el.__dashMounted) { el.__dashMounted = true; el.__dashState = g.mount ? g.mount(el) : undefined; }
+        g.update(el, el.__dashState);
+      }
+    } catch (e) { console.error('Drawing ' + name + ' failed', e); }
+  };
+  const drawName = (name) => document.querySelectorAll('[data-draw="' + name + '"]').forEach((el) => drawEl(name, el));
+  let ready = false, queued = false;
+  const redraw = () => {
+    if (!ready || queued) return;
+    queued = true;
+    requestAnimationFrame(() => { queued = false; Object.keys(D).forEach(drawName); bar(); });
+  };
+
+  // Calculations, in dependency order, each time a dataset changes
+  const settle = () => {
+    const done = new Set();
+    const visit = (id) => {
+      if (done.has(id) || !C[id]) return;
+      done.add(id);
+      C[id].inputs.forEach(visit);
+      const ins = C[id].inputs.map((i) => R[i] || { status: 'loading' });
+      const bad = ins.find((d) => d.status === 'error');
+      if (bad) { R[id] = { status: 'error', data: [], error: bad.error }; return; }
+      if (ins.some((d) => d.status !== 'ok')) { if (!R[id] || R[id].status !== 'ok') R[id] = { status: 'loading', data: [] }; return; }
+      try { R[id] = { status: 'ok', data: unwrap(C[id].fn(...ins.map((d) => d.data))) }; }
+      catch (e) { console.error('Calculation ' + id + ' failed', e); R[id] = { status: 'error', data: [], error: errText(e) }; }
+    };
+    Object.keys(C).forEach(visit);
+  };
+
+  const load = (id, fn, ...args) => {
+    const token = {};
+    load.tokens[id] = token;
+    return run(fn, ...args).then((p) => {
+      if (load.tokens[id] !== token) return;
+      try { R[id] = { status: 'ok', data: unwrap(L[id]({ answer: toAnswer(p), items: [] })) }; }
+      catch (e) { R[id] = { status: 'error', data: [], error: errText(e) }; }
+    }, (e) => {
+      if (load.tokens[id] !== token) return;
+      R[id] = { status: 'error', data: [], error: errText(e) };
+    }).then(() => { settle(); redraw(); });
+  };
+  load.tokens = {};
+
+  let loadedAt = null, loading = 0;
+  const loadAll = () => {
+    loading = SHEETS.length;
+    SHEETS.forEach((id) => { if (!R[id]) R[id] = { status: 'loading', data: [] }; });
+    settle(); redraw();
+    SHEETS.forEach((id) => load(id, 'getDataset', id).then(() => { loading--; if (!loading) { loadedAt = new Date(); redraw(); } }));
+  };
+  const bar = () => {
+    const t = document.getElementById('app-status'), b = document.getElementById('app-refresh');
+    if (!t) return;
+    const failed = SHEETS.filter((id) => R[id] && R[id].status === 'error');
+    t.className = failed.length ? 'app-err' : '';
+    t.textContent = failed.length
+      ? 'Could not load ' + failed.map((id) => TITLES[id] + ' (' + R[id].error + ')').join('; ')
+      : loading ? 'Loading live data from Google Sheets…'
+      : loadedAt ? 'Live from Google Sheets · loaded ' + d3.timeFormat('%-d %b, %-I:%M %p')(loadedAt) : '';
+    b.disabled = loading > 0;
+  };
+
+  window.dash = {
+    loader: (id, o) => { L[id] = o.fn; },
+    calc: (id, o) => { C[id] = o; },
+    draw: (name, f) => { if (f) { D[name] = f; if (ready) drawName(name); return; } if (ready) drawName(name); },
+    data: (id) => R[id] || { status: 'loading', data: [] },
+    setParams: (p) => {
+      Object.assign(params, p);
+      Object.entries(ROWS).forEach(([id, [kind, key]]) => {
+        if (!(key in p)) return;
+        R[id] = { status: 'loading', data: [] };
+        load(id, 'getCallRow', kind, Number(p[key]) || 1);
+      });
+      redraw();
+    },
+    resetParams: () => {},
+    setLink: () => {},
+  };
+  window.addEventListener('DOMContentLoaded', () => {
+    ready = true;
+    document.getElementById('app-refresh').addEventListener('click', loadAll);
+    document.getElementById('key-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const k = document.getElementById('key-input').value.trim();
+      if (!/^[A-Za-z0-9]+$/.test(k)) { document.getElementById('key-msg').textContent = 'Enter the access key you were given.'; return; }
+      localStorage.setItem(KEY_STORE, k);
+      keyRejected = false;
+      document.getElementById('key-gate').hidden = true;
+      SHEETS.forEach((id) => { delete R[id]; });
+      loadAll();
+    });
+    if (localStorage.getItem(KEY_STORE)) loadAll(); else askKey();
+  });
+})();
+</script>
 </head>
 <body>
-<header>
-  <b>Inside Sales: activation and early cancellation signals</b>
-  <span class="help" id="help" hidden>Blank or asking you to sign in? <a id="direct" target="_blank" rel="noopener">Open the dashboard directly</a></span>
-</header>
-<script>
-  // The dashboard itself runs on Google Apps Script and only opens for people signed in with a company
-  // Google account. This page holds no data: it only shows that dashboard. Paste its Web app URL here.
-  const APP_URL = 'https://script.google.com/macros/s/AKfycbw1k5szZzgmoBoGtra7aLaJmqK6k_HylU7-oogip02z1lMPsDWS79MqatEoq8lZ27Hg/exec';
+<div class="key-gate" id="key-gate" hidden>
+  <form id="key-form">
+    <h1>Inside Sales dashboard</h1>
+    <p>Enter the access key you were given. It is saved in this browser, so you only need to do this once.</p>
+    <input id="key-input" type="password" autocomplete="off" placeholder="Access key" aria-label="Access key">
+    <span class="app-err" id="key-msg"></span>
+    <button type="submit">Open dashboard</button>
+  </form>
+</div>
+<div class="app-bar"><span id="app-status"></span><button type="button" id="app-refresh">↻ Refresh data</button></div>
+<meta name="dash-one-writer">
+<meta name="dash-form" content="dashboard">
+<style>
+.nc { display: flex; flex-direction: column; gap: var(--cds-gap-md); font-family: var(--font-anthropic-sans); color: var(--color-fg); }
+.nc .groups { display: flex; flex-wrap: wrap; gap: var(--cds-gap-lg); }
+.nc .grp { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.nc #grp-activity { flex: 6 1 640px; }
+.nc #grp-calls { flex: 3 1 330px; }
+.nc .gh { font-size: var(--cds-font-size-caption); font-weight: var(--cds-font-weight-medium); text-transform: uppercase; letter-spacing: .05em; color: var(--color-fg); }
+.nc .gh span { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--color-fg-muted); margin-left: 6px; }
+.nc .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(105px, 1fr)); gap: var(--cds-gap-sm); }
+.nc .kpi .hint { font-size: 11px; color: var(--color-fg-muted); margin-top: 2px; line-height: 1.3; }
+.nc .kpi.good .val { color: var(--color-ok); }
+.nc .kpi { text-align: left; font: inherit; color: inherit; cursor: pointer; background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-sm) var(--cds-pad-md); min-width: 0; transition: border-color .15s, box-shadow .15s; }
+.nc .kpi:hover { border-color: var(--color-fg-muted); }
+.nc .kpi.on { border-color: var(--color-fg); box-shadow: inset 0 0 0 1px var(--color-fg); }
+.nc .kpi .lbl { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.nc .kpi .val { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); font-variant-numeric: tabular-nums; line-height: 1.2; margin-top: 2px; }
+.nc .kpi.bad .val { color: var(--color-bad); }
+.nc .kpi.warn .val { color: var(--color-warn); }
+.nc .bar { display: flex; flex-wrap: wrap; gap: var(--cds-gap-sm); align-items: center; }
+.nc .bar input { font: inherit; font-size: var(--cds-font-size-caption); padding: 6px 10px; border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); background: var(--color-bg); color: var(--color-fg); flex: 1 1 180px; max-width: 260px; }
+.nc .meta { margin-left: auto; font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.nc .frozen { position: sticky; top: 0; z-index: 3; display: flex; flex-direction: column; gap: var(--cds-gap-md); background: var(--color-bg); padding: var(--cds-pad-sm) 0 var(--cds-pad-md); border-bottom: 1px solid var(--color-border-line); }
+.nc .tw { border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); background: var(--color-panel); }
+.nc table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: var(--cds-font-size-caption); font-variant-numeric: tabular-nums; }
+.nc th { position: sticky; top: var(--nc-frozen, 0px); z-index: 2; background: var(--color-panel); color: var(--color-fg-muted); font-weight: var(--cds-font-weight-medium); text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--color-border-line); white-space: nowrap; }
+.nc td { padding: 10px 12px; border-bottom: 1px solid var(--color-border-line); vertical-align: middle; white-space: nowrap; }
+.nc th.c, .nc td.c { text-align: center; }
+.nc tbody tr:hover td { background: color-mix(in srgb, var(--color-fg) 3%, transparent); }
+.nc .main { font-weight: var(--cds-font-weight-medium); color: var(--color-fg); font-size: var(--cds-font-size-body); }
+.nc .sm { display: block; color: var(--color-fg-muted); font-size: 11px; margin-top: 1px; }
+.nc .x { color: var(--color-bad); }
+.nc .wk { display: inline-flex; gap: 4px; }
+.nc .d { display: inline-block; min-width: 30px; padding: 3px 0; border-radius: 4px; text-align: center; font-weight: var(--cds-font-weight-medium); font-size: 11px; }
+.nc .d.act { background: color-mix(in srgb, var(--color-ok) 18%, transparent); color: var(--color-ok); }
+.nc .d.none { background: color-mix(in srgb, var(--color-bad) 15%, transparent); color: var(--color-bad); }
+.nc .d.prog { box-shadow: inset 0 0 0 1px var(--color-border-line); color: var(--color-fg-muted); }
+.nc .d.fut { color: var(--color-fg-muted); opacity: .5; }
+.nc .ct.never { color: var(--color-bad); }
+.nc .ct.old { color: var(--color-warn); }
+.nc .foot { text-align: center; padding: 12px; font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.nc .lk { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.nc .lk:hover { text-decoration-style: solid; }
+.nc .note { position: absolute; top: calc(100% + 8px); left: 50%; transform: translateX(-50%); width: min(820px, 100%); z-index: 5; background: var(--cds-surface-popover); border: 1px solid var(--cds-border); box-shadow: var(--cds-shadow-popover); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); max-height: 60vh; overflow: auto; }
+.nc .note[hidden] { display: none; }
+.nc .note-head { display: flex; align-items: center; gap: var(--cds-gap-sm); margin-bottom: var(--cds-gap-sm); }
+.nc .note-head button { margin-left: auto; font: inherit; font-size: var(--cds-font-size-caption); border: 1px solid var(--color-border-line); background: transparent; color: var(--color-fg); border-radius: var(--cds-radius); padding: 3px 10px; cursor: pointer; }
+.nc .note-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: var(--cds-gap-lg); }
+.nc .note .lbl { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); margin-bottom: 4px; text-transform: uppercase; letter-spacing: .04em; }
+.nc .note .when { font-weight: var(--cds-font-weight-medium); }
+.nc .note .kv { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); margin: 2px 0 6px; }
+.nc .note .txt { font-size: var(--cds-font-size-body); white-space: pre-wrap; line-height: 1.45; }
+.nc .note a { color: inherit; }
+.nc .legend { display: flex; flex-wrap: wrap; gap: var(--cds-gap-md); font-size: 11px; color: var(--color-fg-muted); }
+.nc .legend span { display: inline-flex; align-items: center; gap: 5px; }
+.nc .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--color-border-line); }
+.nc .tab { font: inherit; font-size: var(--cds-font-size-body); background: transparent; border: 0; border-bottom: 2px solid transparent; color: var(--color-fg-muted); padding: 8px 14px; margin-bottom: -1px; cursor: pointer; }
+.nc .tab:hover { color: var(--color-fg); }
+.nc .tab.on { color: var(--color-fg); border-bottom-color: var(--color-fg); font-weight: var(--cds-font-weight-medium); }
+.nc .pane { display: flex; flex-direction: column; gap: var(--cds-gap-md); }
+.nc .pane[hidden] { display: none; }
+.nc .ins-top { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--cds-gap-sm); }
+.nc .stat { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-sm) var(--cds-pad-md); }
+.nc .stat .lbl { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.nc .stat .val { font-family: var(--font-anthropic-serif); font-size: var(--cds-font-size-title); font-variant-numeric: tabular-nums; line-height: 1.2; margin-top: 2px; }
+.nc .stat .hint { font-size: 11px; color: var(--color-fg-muted); margin-top: 2px; }
+.nc .take { background: var(--color-panel); border: 1px solid var(--color-border-line); border-left: 3px solid var(--color-fg); border-radius: var(--cds-radius); padding: var(--cds-pad-md) var(--cds-pad-lg); font-size: var(--cds-font-size-body); line-height: 1.5; }
+.nc .take h3, .nc .card h3 { margin: 0 0 6px; font-size: var(--cds-font-size-body); font-weight: var(--cds-font-weight-medium); }
+.nc .take ol { margin: 0; padding-left: 20px; }
+.nc .take li { margin: 4px 0; }
+.nc .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: var(--cds-gap-md); }
+.nc .card { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-md); min-width: 0; overflow-x: auto; }
+.nc .card .sub { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); margin: 0 0 8px; line-height: 1.4; }
+.nc .card table th { position: static; padding: 6px 8px; }
+.nc .card table td { padding: 6px 8px; white-space: normal; }
+.nc .card td.n, .nc .card th.n { text-align: right; white-space: nowrap; }
+.nc .card td.bar { width: 35%; }
+.nc .rb { position: relative; height: 10px; min-width: 80px; background: color-mix(in srgb, var(--color-fg) 6%, transparent); border-radius: 0 4px 4px 0; }
+.nc .rb i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 0 4px 4px 0; background: color-mix(in srgb, var(--color-fg) 40%, transparent); }
+.nc .rb i.hi { background: var(--color-bad); }
+.nc .rb b { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--color-fg); }
+.nc .tx.hi { color: var(--color-bad); font-weight: var(--cds-font-weight-medium); }
+.nc .caveats { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); line-height: 1.5; }
+.nc .caveats ul { margin: 4px 0 0; padding-left: 18px; }
+.nc .acts { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--cds-gap-md); }
+.nc .act { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-md) var(--cds-pad-lg); display: flex; flex-direction: column; gap: 6px; }
+.nc .act-n { font-family: var(--font-anthropic-serif); font-size: 40px; line-height: 1; font-variant-numeric: tabular-nums; }
+.nc .act-t { font-size: var(--cds-font-size-body); font-weight: var(--cds-font-weight-medium); }
+.nc .act-who { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.nc .act-do { font-size: var(--cds-font-size-body); line-height: 1.4; margin-top: 4px; }
+.nc .act-why { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); line-height: 1.4; flex: 1; }
+.nc .go { align-self: flex-start; font: inherit; font-size: var(--cds-font-size-caption); font-weight: var(--cds-font-weight-medium); background: var(--color-fg); color: var(--color-bg); border: 0; border-radius: var(--cds-radius); padding: 7px 12px; cursor: pointer; margin-top: 4px; }
+.nc .evidence { border-top: 1px solid var(--color-border-line); padding-top: var(--cds-pad-md); }
+.nc .evidence summary { cursor: pointer; font-size: var(--cds-font-size-body); font-weight: var(--cds-font-weight-medium); margin-bottom: var(--cds-gap-md); }
+.nc .evidence[open] > * + * { margin-top: var(--cds-gap-md); }
+.nc .showing { font-size: var(--cds-font-size-caption); background: var(--color-panel); border: 1px solid var(--color-fg); border-radius: 999px; padding: 4px 10px; cursor: pointer; font-family: inherit; color: var(--color-fg); }
+.nc .showing[hidden] { display: none; }
+.nc #ins-partners td.n, .nc #ins-partners th.n { text-align: right; }
+.nc .cohort-btn { font: inherit; font-size: var(--cds-font-size-caption); font-weight: var(--cds-font-weight-medium); background: var(--color-panel); color: var(--color-fg); border: 1px solid var(--color-fg); border-radius: var(--cds-radius); padding: 6px 12px; cursor: pointer; }
+.nc .cohort-btn:hover { background: color-mix(in srgb, var(--color-fg) 6%, var(--color-panel)); }
+.nc .cohort-modal { position: fixed; inset: 0; z-index: 20; background: color-mix(in srgb, #000 35%, transparent); display: flex; align-items: flex-start; justify-content: center; padding: 12px; }
+.nc .cohort-modal[hidden] { display: none; }
+.nc .cohort-box { background: var(--cds-surface-popover, var(--color-panel)); border: 1px solid var(--color-border-line); box-shadow: var(--cds-shadow-popover); border-radius: var(--cds-radius); padding: var(--cds-pad-md); width: 100%; height: calc(100vh - 24px); box-sizing: border-box; display: flex; flex-direction: column; gap: var(--cds-gap-sm); }
+.nc .cohort-sub { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.nc .cohort-scroll { overflow: auto; min-height: 0; flex: 1 1 0; border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); }
+.nc .coh { border-collapse: separate; border-spacing: 0; font-size: var(--cf, 12px); font-variant-numeric: tabular-nums; width: 100%; table-layout: fixed; }
+.nc .coh th, .nc .coh td { height: var(--rh, 26px); padding: 0 3px; line-height: 1; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: clip; border-bottom: 1px solid var(--color-panel); }
+.nc .coh th { position: sticky; top: 0; z-index: 2; background: var(--color-panel); color: var(--color-fg-muted); font-weight: var(--cds-font-weight-medium); border-bottom: 1px solid var(--color-border-line); }
+.nc .coh .l { position: sticky; left: 0; z-index: 1; background: var(--color-panel); text-align: left; }
+.nc .coh th.l { z-index: 3; }
+.nc .coh td.k { background: var(--color-panel); border-right: 1px solid var(--color-border-line); }
+.nc .coh td.p { border-right: 1px solid var(--color-panel); color: #1f1e1d; }
+.nc .coh tr.all td { font-weight: var(--cds-font-weight-medium); border-bottom: 2px solid var(--color-border-line); }
+.nc .coh .lk { text-underline-offset: 2px; }
+.nc .coh td.na { color: var(--color-fg-muted); }
+.nc .cohort-legend { font-size: 11px; }
+.nc .seg-row { display: flex; align-items: center; gap: var(--cds-gap-md); flex-wrap: wrap; }
+.nc .seg { display: inline-flex; border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); overflow: hidden; background: var(--color-panel); }
+.nc .seg-b { font: inherit; font-size: var(--cds-font-size-caption); background: transparent; color: var(--color-fg-muted); border: 0; border-right: 1px solid var(--color-border-line); padding: 6px 14px; cursor: pointer; }
+.nc .seg-b:last-child { border-right: 0; }
+.nc .seg-b.on { background: var(--color-fg); color: var(--color-bg); font-weight: var(--cds-font-weight-medium); }
+.nc .coh tr.vgrp td { color: var(--color-fg-muted); }
+.nc .coh tr.split td:first-child { padding-left: 12px; }
+.nc .coh tr.sep td { background: var(--color-panel); color: var(--color-fg-muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; font-size: 10px; border-bottom: 1px solid var(--color-border-line); }
+.nc .note-head .seg { margin-left: 12px; }
+.nc .muted { color: var(--color-fg-muted); }
+</style>
 
-  if (/^https:\/\/script\.google\.com\/.+\/exec$/.test(APP_URL)) {
-    const frame = document.createElement('iframe');
-    frame.src = APP_URL;
-    frame.title = 'Dashboard';
-    document.body.append(frame);
-    document.getElementById('direct').href = APP_URL;
-    document.getElementById('help').hidden = false;
-  } else {
-    const p = document.createElement('p');
-    p.className = 'empty';
-    p.textContent = 'The dashboard link has not been set up yet.';
-    document.body.append(p);
-  }
+<div class="nc">
+  <nav class="tabs" role="tablist">
+    <button type="button" class="tab on" role="tab" data-tab="insights">Early Cancellation Signals</button>
+    <button type="button" class="tab" role="tab" data-tab="customers">Activation Data</button>
+  </nav>
+  <div class="pane" id="tab-insights">
+    <section class="seg-row" id="ins-validity">
+      <span class="gh">Licence validity</span>
+      <span class="seg" data-draw="ins-term" data-source="customers_view"></span>
+    </section>
+
+    <section class="acts" id="ins-actions" data-source="actions">
+      <div class="act">
+        <div class="act-n" data-draw="a-start">—</div>
+        <div class="act-t">Not started using</div>
+        <div class="act-who">3+ days since activation, no usage yet</div>
+        <div class="act-do"><b>Action:</b> Call today and help them start using the software.</div>
+        <div class="act-why" data-draw="a-start-why">—</div>
+        <button type="button" class="go" data-go="a_start">Show these customers →</button>
+      </div>
+      <div class="act">
+        <div class="act-n" data-draw="a-welcome">—</div>
+        <div class="act-t">Welcome call pending</div>
+        <div class="act-who">"Initial Onboarding" still pending in the Onboarding Sheet</div>
+        <div class="act-do"><b>Action:</b> Complete the welcome call now, within the first 14 days.</div>
+        <div class="act-why" data-draw="a-welcome-why">—</div>
+        <button type="button" class="go" data-go="a_welcome">Show these customers →</button>
+      </div>
+      <div class="act">
+        <div class="act-n" data-draw="a-quiet">—</div>
+        <div class="act-t">Went quiet</div>
+        <div class="act-who">Used it before, no usage in the last completed week</div>
+        <div class="act-do"><b>Action:</b> Call to find out what stopped them and fix it.</div>
+        <div class="act-why">Keeps engagement up. Not yet proven to predict cancellation.</div>
+        <button type="button" class="go" data-go="a_quiet">Show these customers →</button>
+      </div>
+    </section>
+
+    <section id="ins-partners">
+      <div class="gh" style="margin-bottom:6px">By owner partner <span>enabled customers in their first 30 days · welcome call from the Onboarding Sheet; overseas customers are not handled by CLM</span></div>
+      <div class="tw"><div data-draw="a-partners" data-source="customers_view"></div></div>
+    </section>
+
+    <details class="evidence">
+      <summary>See the evidence (Aug–Oct cancellation history)</summary>
+      <section class="ins-top" id="ins-overview" data-source="insights">
+        <div class="stat"><div class="lbl">Customers studied</div><div class="val" data-draw="i-total">—</div><div class="hint" data-draw="i-range">—</div></div>
+        <div class="stat"><div class="lbl">Cancelled within 60 days</div><div class="val" data-draw="i-canc">—</div><div class="hint">of activation</div></div>
+        <div class="stat"><div class="lbl">Cancellation rate</div><div class="val" data-draw="i-rate">—</div><div class="hint">the baseline every table compares with</div></div>
+        <div class="stat"><div class="lbl">Cancelled at any time</div><div class="val" data-draw="i-any">—</div><div class="hint">status cancelled today</div></div>
+      </section>
+    <section class="cards" id="ins-cards" data-source="insights">
+      <div class="card"><h3>When cancellations happen</h3><p class="sub">Every cancelled customer in the group, by days from activation to the BLS date.</p><div data-draw="ins-timing"></div></div>
+      <div class="card"><h3>First use after activation</h3><p class="sub">The first day the customer used the software after the activation day, within 14 days.</p><div data-draw="ins-first_use"></div></div>
+      <div class="card"><h3>Partner</h3><p class="sub">Owner partners with 20 or more customers in the group.</p><div data-draw="ins-partner"></div></div>
+      <div class="card"><h3>Licence type</h3><p class="sub">Licence sold at activation.</p><div data-draw="ins-license"></div></div>
+      <div class="card"><h3>Used on activation day</h3><p class="sub">Whether the customer used the software on the day it was activated.</p><div data-draw="ins-activation_day"></div></div>
+      <div class="card"><h3>Week 1 usage</h3><p class="sub">Active days in days 1–6 after activation. Only customers still licensed on day 7, so everyone had the full week.</p><div data-draw="ins-week1"></div></div>
+      <div class="card"><h3>Week 2 usage</h3><p class="sub">Active days in days 7–13. Only customers still licensed on day 14.</p><div data-draw="ins-week2"></div></div>
+      <div class="card"><h3>Week 1 to week 2 trend</h3><p class="sub">Week 2 active days compared with week 1. Only customers still licensed on day 14.</p><div data-draw="ins-trend"></div></div>
+    </section>
+
+    <div class="legend">
+      <span><span class="rb" style="width:60px;display:inline-block"><i style="width:60%"></i><b style="left:40%"></b></span> cancel rate; the dark tick marks the overall rate</span>
+      <span><span class="tx hi">1.4x</span> 1.3 times the overall rate or more</span>
+    </div>
+
+    <section class="caveats" id="ins-caveats">
+      <b>How to read this</b>
+      <ul>
+        <li>Inside Sales customers (same partner rules as the New customers tab) activated in the dates shown above, so every one has at least 60 days of history. Activation-day usage is not counted in the week figures.</li>
+        <li>Cancelled means the status is cancelled and the BLS date falls within 60 days of activation.</li>
+        <li>Numbers are small. A gap below about 1.4x the overall rate can be chance, so treat it as unproven.</li>
+        <li>About half of cancelled customers have a BLS date a year or more after activation. That is the licence end date, not the cancellation date, so they fall in “Over 90 days” and aren't counted as cancelled within 60 days.</li>
+        <li>Call data doesn't go back to August, so this doesn't yet show whether a connected welcome call lowers cancellation.</li>
+      </ul>
+    </section>
+    </details>
+  </div>
+
+  <div class="pane" id="tab-customers" hidden>
+  <div class="frozen" id="frozen">
+  <section class="groups" id="kpis">
+    <div class="grp" id="grp-activity">
+      <div class="gh">Customer activity <span>judged on completed weeks</span></div>
+      <div class="kpis">
+      <button type="button" class="kpi on" data-show="" id="kpi-all" data-embeddable>
+        <div class="lbl">New customers</div>
+        <div class="val" data-draw="k-all" data-source="customers_view">—</div>
+        <div class="hint">first 30 days</div>
+      </button>
+      <button type="button" class="kpi good" data-show="hyper" id="kpi-hyper" data-embeddable>
+        <div class="lbl">Hyper active</div>
+        <div class="val" data-draw="k-hyper" data-source="customers_view">—</div>
+        <div class="hint">3+ days every week</div>
+      </button>
+      <button type="button" class="kpi" data-show="moderate" id="kpi-moderate" data-embeddable>
+        <div class="lbl">Moderate active</div>
+        <div class="val" data-draw="k-moderate" data-source="customers_view">—</div>
+        <div class="hint">1+ day every week</div>
+      </button>
+      <button type="button" class="kpi warn" data-show="low" id="kpi-low" data-embeddable>
+        <div class="lbl">Low active</div>
+        <div class="val" data-draw="k-low" data-source="customers_view">—</div>
+        <div class="hint">active some weeks</div>
+      </button>
+      <button type="button" class="kpi warn" data-show="inactive" id="kpi-inactive" data-embeddable>
+        <div class="lbl">Inactive</div>
+        <div class="val" data-draw="k-inactive" data-source="customers_view">—</div>
+        <div class="hint">0 days every week</div>
+      </button>
+      </div>
+    </div>
+    <div class="grp" id="grp-calls">
+      <div class="gh">Call performance <span>CLM + BOT</span></div>
+      <div class="kpis">
+      <button type="button" class="kpi bad" data-show="nocalls" id="kpi-nocalls" data-embeddable>
+        <div class="lbl">No calls</div>
+        <div class="val" data-draw="k-nocalls" data-source="customers_view">—</div>
+        <div class="hint">no CLM or BOT attempt</div>
+      </button>
+      <button type="button" class="kpi warn" data-show="unreached" id="kpi-unreached" data-embeddable>
+        <div class="lbl">Never reached</div>
+        <div class="val" data-draw="k-unreached" data-source="customers_view">—</div>
+        <div class="hint">called, never connected</div>
+      </button>
+      <button type="button" class="kpi warn" data-show="nocontact7" id="kpi-nocontact" data-embeddable>
+        <div class="lbl">No contact in 7 days</div>
+        <div class="val" data-draw="k-nocontact" data-source="customers_view">—</div>
+        <div class="hint">no connected call in 7 days</div>
+      </button>
+      <button type="button" class="kpi warn" data-show="welcome" id="kpi-welcome" data-embeddable>
+        <div class="lbl">Welcome call pending</div>
+        <div class="val" data-draw="k-welcome" data-source="customers_view">—</div>
+        <div class="hint">Initial Onboarding pending</div>
+      </button>
+      </div>
+    </div>
+  </section>
+
+  <section class="bar" id="filters">
+    <input type="search" id="f-q" placeholder="Search subscription or serial" aria-label="Search subscription or serial">
+    <select class="dash-select" id="f-partner" aria-label="Owner partner" data-draw="partner-options" data-source="customers_view"></select>
+    <select class="dash-select" id="f-lic" aria-label="License" data-draw="lic-options" data-source="new_customers"></select>
+    <select class="dash-select" id="f-welcome" aria-label="Welcome call" data-draw="welcome-options" data-source="customers_view"></select>
+    <select class="dash-select" id="f-term" aria-label="Licence validity" data-draw="term-options" data-source="customers_view"></select>
+    <select class="dash-select" id="f-status" aria-label="Status">
+      <option value="enable">Enabled</option>
+      <option value="cancelled">Cancelled</option>
+      <option value="">All statuses</option>
+    </select>
+    <button type="button" class="cohort-btn" id="open-cohort">▦ Activation cohort (first 30 days)</button>
+    <span data-draw="act-chip"></span>
+    <span class="meta"><span data-draw="count">—</span> · usage through <span data-draw="asof" data-source="summary" data-field="asof" data-row="0">—</span></span>
+  </section>
+  <section class="note" id="remarks" role="dialog" aria-label="Last call remarks" hidden>
+    <div class="note-head"><b data-draw="note-title">—</b><button type="button" id="note-close" aria-label="Close">✕ Close</button></div>
+    <div class="note-grid">
+      <div><div class="lbl">Last connected CLM call</div><div data-draw="note-clm" data-source="clm_remark"></div></div>
+      <div><div class="lbl">Last connected BOT call</div><div data-draw="note-bot" data-source="bot_remark"></div></div>
+    </div>
+  </section>
+  </div>
+
+  <div class="cohort-modal" id="cohort" role="dialog" aria-label="Activation cohort" hidden>
+    <div class="cohort-box">
+      <div class="note-head"><b>Activation cohort: first 30 days</b><span class="cohort-sub" data-draw="cohort-sub">—</span><span class="seg" data-draw="cohort-term" data-source="customers_view"></span><button type="button" id="cohort-close" aria-label="Close">✕ Close</button></div>
+      <div class="cohort-scroll"><div data-draw="cohort" data-source="daily_activity"></div></div>
+      <div class="legend cohort-legend">
+        <span><b>DN</b>: % of customers who used it on day N after activation</span>
+        <span><b>DAU</b>: used on the latest day</span><span><b>WAU</b>: used in the last 7 days, not the latest day</span><span><b>MAU</b>: used, but not in the last 7 days</span><span><b>NAU</b>: never used</span><span>Hover a cell for counts</span>
+      </div>
+    </div>
+  </div>
+
+  <section id="list">
+    <div class="tw">
+      <table data-source="customers_view" data-row-key="subscription_id">
+        <thead><tr>
+          <th data-field="subscription_id">Subscription</th>
+          <th data-field="installation_date">Activated</th>
+          <th data-field="owner_partner">Owner partner</th>
+          <th data-field="welcome_call">Welcome call</th>
+          <th class="c">Usage by week (active days)</th>
+          <th data-field="clm_days_ago">Last CLM contact</th>
+          <th data-field="bot_days_ago">Last BOT contact</th>
+        </tr></thead>
+        <tbody data-draw="rows"></tbody>
+      </table>
+      <div class="foot" data-draw="foot">—</div>
+    </div>
+  </section>
+
+  <div class="legend" id="legend">
+    <span><i class="d act">5d</i> active days in a completed week</span>
+    <span><i class="d none">0</i> no usage that week</span>
+    <span><i class="d prog">2d</i> week in progress</span>
+    <span><i class="d fut">–</i> not started</span>
+    <span>Activation-day usage is not counted.</span>
+  </div>
+  </div>
+
+</div>
+
+<script>
+dash.loader('new_customers', {
+  description: 'Turns the sheet range into rows: renames columns and makes day counts numbers. A blank week has not started yet.',
+  fn: ({ answer }) => {
+    const a = answer && answer.content ? answer.content : answer;
+    if (!a || !Array.isArray(a.values)) throw new Error('The Risk summary tab returned no values.');
+    const [head, ...body] = a.values;
+    const names = { 'Serial': 'serial', 'Installation Date': 'installation_date', 'Owner Partner': 'owner_partner', 'Cx Cluster': 'cx_cluster', 'License Type': 'license_type', 'Status': 'status', 'Age Days': 'age_days', 'Wk 1 Active Days': 'wk1', 'Wk 2 Active Days': 'wk2', 'Wk 3 Active Days': 'wk3', 'Wk 4 Active Days': 'wk4', 'Data Sheet Row': 'data_sheet_row', 'Subscription Id': 'subscription_id', 'Active Days Last 2 Weeks': 'active_last_14d' };
+    const nums = new Set(['age_days', 'wk1', 'wk2', 'wk3', 'wk4', 'active_last_14d']);
+    const cols = head.map((h) => names[h] || h);
+    const rows = body.filter((r) => r[0]).map((r) => Object.fromEntries(cols.map((c, i) => {
+      const v = r[i] === undefined || r[i] === '' ? null : r[i];
+      return [c, nums.has(c) && v !== null ? Number(v) : v];
+    })));
+    return { columns: cols, rows };
+  },
+});
+
+dash.loader('clm_calls', {
+  description: 'Lines up the Subscription ID, Start Timestamp and Call Connected columns of the CLM call log into one row per call.',
+  fn: ({ answer }) => {
+    const a = answer && answer.content ? answer.content : answer;
+    const blocks = a && a.sheets && a.sheets[0] && a.sheets[0].data;
+    if (!blocks) throw new Error('The CLM call log returned no data.');
+    const cols = blocks.map((b) => (b.rowData || []).map((r) => (r.values && r.values[0] && r.values[0].formattedValue) || null));
+    const n = Math.max(...cols.map((c) => c.length));
+    const rows = [];
+    for (let i = 1; i < n; i++) if (cols[0][i]) rows.push({ subscription_id: cols[0][i], call_time: cols[1][i] ?? null, connected: cols[2][i] === '1', sheet_row: i + 1 });
+    return { columns: ['subscription_id', 'call_time', 'connected', 'sheet_row'], rows };
+  },
+});
+dash.loader('bot_calls', {
+  description: 'Lines up the Call Timestamp, Lead Outcome and Subscription ID columns of the CLM Bot Calls tab into one row per lead. Connected means the lead outcome is anything other than "not connected".',
+  fn: ({ answer }) => {
+    const a = answer && answer.content ? answer.content : answer;
+    const blocks = a && a.sheets && a.sheets[0] && a.sheets[0].data;
+    if (!blocks) throw new Error('The CLM Bot Calls tab returned no data.');
+    const cols = blocks.map((b) => (b.rowData || []).map((r) => (r.values && r.values[0] && r.values[0].formattedValue) || null));
+    const n = Math.max(...cols.map((c) => c.length));
+    const rows = [];
+    for (let i = 1; i < n; i++) if (cols[2][i]) rows.push({ subscription_id: cols[2][i], call_time: cols[0][i] ?? null, lead_outcome: cols[1][i] ?? null, connected: !!cols[1][i] && cols[1][i].toLowerCase() !== 'not connected', sheet_row: i + 1 });
+    return { columns: ['subscription_id', 'call_time', 'lead_outcome', 'connected', 'sheet_row'], rows };
+  },
+});
+
+const oneRow = (answer) => {
+  const a = answer && answer.content ? answer.content : answer;
+  if (!a || !Array.isArray(a.values)) throw new Error('The call sheet returned no row.');
+  return a.values[0] || [];
+};
+dash.loader('clm_remark', {
+  description: 'Reads one call-log row (the customer\'s last connected CLM call) and keeps the agent, disposition, time and remarks.',
+  fn: ({ answer }) => {
+    const r = oneRow(answer);
+    const v = (i) => (r[i] === undefined || r[i] === '' ? null : r[i]);
+    return [{ subscription_id: v(22), agent: v(3), disposition: v(23), sub_disposition: v(24), call_time: v(27), talk_seconds: v(32), crm_status: v(39), remarks: v(35) }];
+  },
+});
+dash.loader('bot_remark', {
+  description: 'Reads one CLM Bot Calls row (the customer\'s last connected BOT call) and keeps the outcome and summary.',
+  fn: ({ answer }) => {
+    const r = oneRow(answer);
+    const v = (i) => (r[i] === undefined || r[i] === '' ? null : r[i]);
+    return [{ subscription_id: v(56), contact_name: v(3), call_time: v(45), duration_seconds: v(12), call_outcome: v(13), lead_outcome: v(53), call_summary: v(25), issue: v(24), problems_faced: v(27), feedback_summary: v(34) }];
+  },
+});
+
+dash.calc('customers_view', {
+  title: 'Weekly activeness per customer',
+  description: 'Marks each of weeks 1 to 4 as active, no usage, in progress or not started, and flags customers inactive last week or at cancellation risk.',
+  inputs: ['new_customers', 'clm_calls', 'bot_calls', 'daily_activity', 'onboarding'],
+  fn: (customers, clmCalls, botCalls, daily, onboarding) => {
+    const welcomeOf = new Map(onboarding.map((o) => [o.subscription_id, o.welcome_done ? 'done' : 'pending']));
+    const termOf = new Map(daily.map((d) => [String(d.data_sheet_row), d.term_days]));
+    const termGroup = (t) => (t == null ? 'Other' : t >= 350 && t <= 370 ? '360 days' : t >= 1070 && t <= 1090 ? '1080 days' : 'Other');
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const daysAgo = (t) => { const d = new Date(String(t).replace(' ', 'T')); if (isNaN(d)) return null; d.setHours(0, 0, 0, 0); return Math.round((today - d) / 864e5); };
+    const tally = (calls) => {
+      const m = new Map();
+      calls.forEach((k) => {
+        const e = m.get(k.subscription_id) || { tries: 0, connects: 0, last: null, row: null };
+        e.tries += 1;
+        if (k.connected) { e.connects += 1; if (!e.last || k.call_time > e.last) { e.last = k.call_time; e.row = k.sheet_row; } }
+        m.set(k.subscription_id, e);
+      });
+      return m;
+    };
+    const clm = tally(clmCalls), bot = tally(botCalls);
+    return customers.map((c) => {
+    const cl = clm.get(c.subscription_id) || { tries: 0, connects: 0, last: null };
+    const bo = bot.get(c.subscription_id) || { tries: 0, connects: 0, last: null };
+    const age = c.age_days;
+    const weeks = [1, 2, 3, 4].map((w) => {
+      const days = c['wk' + w];
+      if (age >= 7 * w - 1) return days > 0 ? 'active' : 'none';
+      if (age >= 7 * (w - 1)) return 'progress';
+      return 'future';
+    });
+    const done = weeks.map((s, i) => [s, i]).filter(([s]) => s === 'active' || s === 'none');
+    const last = done.length ? done[done.length - 1][0] : null;
+    const doneDays = done.map(([, i]) => c['wk' + (i + 1)] || 0);
+    const tier = !doneDays.length ? null
+      : doneDays.every((n) => n >= 3) ? 'hyper'
+      : doneDays.every((n) => n >= 1) ? 'moderate'
+      : doneDays.every((n) => n === 0) ? 'inactive'
+      : 'low';
+    const welcome = welcomeOf.get(String(c.subscription_id)) || 'overseas';
+    const overseas = welcome === 'overseas';
+    const neverReached = !overseas && !cl.last && !bo.last;
+    return {
+      ...c,
+      week_states: weeks.join(','),
+      completed_weeks: done.length,
+      inactive_last_week: last === 'none',
+      activity_tier: tier,
+      tier_hyper: tier === 'hyper', tier_moderate: tier === 'moderate', tier_low: tier === 'low', tier_inactive: tier === 'inactive',
+      cancellation_risk: tier === 'inactive' && neverReached,
+      clm_tries: cl.tries, clm_connects: cl.connects, clm_row: cl.row || null, bot_row: bo.row || null, clm_last: cl.last, clm_days_ago: cl.last ? daysAgo(cl.last) : null,
+      bot_tries: bo.tries, bot_connects: bo.connects, bot_last: bo.last, bot_days_ago: bo.last ? daysAgo(bo.last) : null,
+      never_reached: neverReached,
+      no_calls: !overseas && cl.tries === 0 && bo.tries === 0,
+      inactive_2w: age >= 13 && c.active_last_14d === 0,
+      no_contact_7d: !overseas && (cl.last ? daysAgo(cl.last) > 7 : true) && (bo.last ? daysAgo(bo.last) > 7 : true),
+      term_days: termOf.get(String(c.data_sheet_row)) ?? null,
+      licence_term: termGroup(termOf.get(String(c.data_sheet_row))),
+      act_not_started: !overseas && age >= 3 && [1, 2, 3, 4].every((w) => !c['wk' + w]),
+      overseas,
+      welcome_call: welcome,
+      act_welcome: welcome === 'pending',
+      act_quiet: !overseas && done.length >= 2 && last === 'none' && doneDays.slice(0, -1).some((n) => n > 0),
+    };
+  }).sort((a, b) => a.age_days - b.age_days || String(a.serial).localeCompare(String(b.serial)));
+  },
+});
+
+dash.calc('summary', {
+  title: 'New customer summary',
+  description: 'Counts of enabled new customers by activity tier (judged on completed weeks) and by call reach, plus the date the usage data runs to.',
+  inputs: ['customers_view'],
+  fn: (rows) => {
+    const live = rows.filter((r) => r.status === 'enable');
+    const any = rows[0];
+    let asof = null;
+    if (any) { const d = new Date(any.installation_date + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + any.age_days); asof = d.toISOString().slice(0, 10); }
+    return [{
+      total: live.length,
+      hyper: live.filter((r) => r.tier_hyper).length,
+      moderate: live.filter((r) => r.tier_moderate).length,
+      low: live.filter((r) => r.tier_low).length,
+      inactive: live.filter((r) => r.tier_inactive).length,
+      no_contact_7d: live.filter((r) => r.no_contact_7d).length,
+      never_reached: live.filter((r) => r.never_reached).length,
+      no_calls: live.filter((r) => r.no_calls).length,
+      risk: live.filter((r) => r.cancellation_risk).length,
+      asof,
+    }];
+  },
+});
+dash.loader('onboarding', {
+  description: 'Reads the Sub ID and Pending Buckets columns of the Onboarding Sheet (found by their header names). The welcome call is done when "Initial Onboarding" is not among the pending buckets.',
+  fn: ({ answer }) => {
+    const a = answer && answer.content ? answer.content : answer;
+    if (!a || !Array.isArray(a.values) || !a.values.length) throw new Error('The Onboarding Sheet returned no values.');
+    const head = a.values[0].map((h) => String(h || '').trim().toLowerCase());
+    const iSub = head.indexOf('sub id'), iPend = head.indexOf('pending buckets');
+    if (iSub < 0 || iPend < 0) throw new Error('The Onboarding Sheet has no "Sub ID" or "Pending Buckets" column.');
+    const rows = a.values.slice(1).filter((r) => r[iSub]).map((r) => {
+      const pending = r[iPend] == null ? '' : String(r[iPend]);
+      return { subscription_id: String(r[iSub]).trim(), pending_buckets: pending, welcome_done: !/initial onboarding/i.test(pending) };
+    });
+    return { columns: ['subscription_id', 'pending_buckets', 'welcome_done'], rows };
+  },
+});
+
+dash.loader('daily_activity', {
+  description: 'One row per new customer: which of days 1–30 after activation they used the software, as a string of 1s and 0s (activation day not counted).',
+  fn: ({ answer }) => {
+    const a = answer && answer.content ? answer.content : answer;
+    if (!a || !Array.isArray(a.values)) throw new Error('The Daily activity tab returned no values.');
+    const rows = a.values.slice(1).filter((r) => r[0]).map((r) => ({ data_sheet_row: r[0], subscription_id: r[1] || null, days: r[2] && r[2] !== '-' ? r[2] : '', term_days: r[3] !== undefined && r[3] !== '' && Number.isFinite(Number(r[3])) ? Number(r[3]) : null }));
+    return { columns: ['data_sheet_row', 'subscription_id', 'days', 'term_days'], rows };
+  },
+});
+
+dash.loader('cancel_data', {
+  description: 'Turns the Cancellation data tab into one row per customer and makes the day counts and 0/1 flags numbers.',
+  fn: ({ answer }) => {
+    const a = answer && answer.content ? answer.content : answer;
+    if (!a || !Array.isArray(a.values)) throw new Error('The Cancellation data tab returned no values.');
+    const [head, ...body] = a.values;
+    const names = { 'Data Sheet Row': 'data_sheet_row', 'Subscription Id': 'subscription_id', 'Serial': 'serial', 'Installation Date': 'installation_date', 'Owner Partner': 'owner_partner', 'License Type': 'license_type', 'BLS': 'bls', 'Status': 'status', 'Days Activation to BLS': 'days_to_bls', 'Cancelled In Window': 'cancelled_in_window', 'Used On Activation Day': 'used_on_activation_day', 'Wk 1 Active Days (days 1-6)': 'wk1_days', 'Wk 2 Active Days (days 7-13)': 'wk2_days', 'First Use Day After Activation': 'first_use_day', 'Licensed At Day 14': 'licensed_at_day_14', 'Licensed At Day 7': 'licensed_at_day_7' };
+    const nums = new Set(['days_to_bls', 'cancelled_in_window', 'used_on_activation_day', 'wk1_days', 'wk2_days', 'first_use_day', 'licensed_at_day_14', 'licensed_at_day_7']);
+    const cols = head.map((h) => names[h] || h);
+    const rows = body.filter((r) => r[0]).map((r) => Object.fromEntries(cols.map((c, i) => {
+      const v = r[i] === undefined || r[i] === '' ? null : r[i];
+      if (!nums.has(c) || v === null) return [c, v];
+      const n = Number(v);
+      return [c, Number.isFinite(n) ? n : null];
+    })));
+    return { columns: cols, rows };
+},
+});
+
+dash.calc('actions', {
+  title: 'Sales actions today',
+  description: 'Counts enabled new customers on each call list (not started using, welcome call pending, went quiet), and pulls the matching evidence from the Aug–Oct history: how much more late starters cancel, and the share of early cancellations (within 90 days) that happen in the first 14 days.',
+  inputs: ['customers_view', 'insights'],
+  fn: (rows, ins) => {
+    const live = rows.filter((r) => r.status === 'enable');
+    const g = (t, grp) => ins.find((r) => r.table === t && r.group === grp) || {};
+    const early = ins.filter((r) => r.table === 'timing' && r.order <= 4);
+    const sum = (a) => a.reduce((x, r) => x + (r.cancelled || 0), 0);
+    const late = ins.filter((r) => r.table === 'first_use' && (r.group === 'Day 4-7' || r.group === 'Day 8-14'));
+    const lateN = late.reduce((x, r) => x + r.customers, 0), lateC = sum(late);
+    const ov = g('overview', 'All');
+    return [{
+      not_started: live.filter((r) => r.act_not_started).length,
+      welcome: live.filter((r) => r.act_welcome).length,
+      quiet: live.filter((r) => r.act_quiet).length,
+      late_times: lateN && ov.cancel_rate ? (lateC / lateN) / ov.cancel_rate : null,
+      first14_share: sum(early) ? sum(early.filter((r) => r.order <= 1)) / sum(early) : null,
+    }];
+  },
+});
+
+dash.calc('insights', {
+  title: 'Cancellation rate by early signal',
+  description: 'For each group of customers (by first use, activation-day use, week 1 and 2 usage, trend, licence type and partner) counts customers and those cancelled within 60 days of activation, and compares the rate with the overall rate. Also splits all cancelled customers by days from activation to BLS.',
+  inputs: ['cancel_data'],
+  fn: (rows) => {
+  const all = rows;
+  const total = all.length;
+  const cancelled = all.filter((r) => r.cancelled_in_window === 1).length;
+  const overall = total ? cancelled / total : 0;
+  const out = [];
+  const add = (table, order, group, set) => {
+    const n = set.length, c = set.filter((r) => r.cancelled_in_window === 1).length;
+    out.push({ table, order, group, customers: n, cancelled: c, cancel_rate: n ? c / n : null, times_overall: n && overall ? (c / n) / overall : null });
+  };
+  const bands = (table, set, field, list) => list.forEach(([g, lo, hi], i) =>
+    add(table, i, g, set.filter((r) => lo === null ? r[field] === null : r[field] !== null && r[field] >= lo && r[field] <= hi)));
+  const at7 = all.filter((r) => r.licensed_at_day_7 === 1);
+  const at14 = all.filter((r) => r.licensed_at_day_14 === 1);
+  bands('first_use', all, 'first_use_day', [['Day 1', 1, 1], ['Day 2-3', 2, 3], ['Day 4-7', 4, 7], ['Day 8-14', 8, 14], ['Not used in 14 days', null, null]]);
+  bands('activation_day', all, 'used_on_activation_day', [['Used', 1, 1], ['Not used', 0, 0]]);
+  bands('week1', at7, 'wk1_days', [['0 days', 0, 0], ['1 day', 1, 1], ['2 days', 2, 2], ['3 days', 3, 3], ['4-6 days', 4, 6]]);
+  bands('week2', at14, 'wk2_days', [['0 days', 0, 0], ['1-2 days', 1, 2], ['3-4 days', 3, 4], ['5-7 days', 5, 7]]);
+  [['Usage dropped', (r) => r.wk2_days < r.wk1_days], ['Usage same', (r) => r.wk2_days === r.wk1_days], ['Usage grew', (r) => r.wk2_days > r.wk1_days]]
+    .forEach(([g, f], i) => add('trend', i, g, at14.filter((r) => r.wk1_days !== null && r.wk2_days !== null && f(r))));
+  const byKey = (table, key, min) => d3.rollups(all, (v) => v, (r) => r[key] || '—')
+    .filter(([, v]) => v.length >= min)
+    .sort((a, b) => b[1].length - a[1].length)
+    .forEach(([g, v], i) => add(table, i, g, v));
+  byKey('license', 'license_type', 1);
+  byKey('partner', 'owner_partner', 20);
+  // When cancellations happen: every customer with status cancelled, by days from activation to BLS
+  const canc = all.filter((r) => String(r.status).toLowerCase() === 'cancelled' && r.days_to_bls !== null);
+  [['0-7 days', 0, 7], ['8-14 days', 8, 14], ['15-30 days', 15, 30], ['31-60 days', 31, 60], ['61-90 days', 61, 90], ['Over 90 days', 91, Infinity]].forEach(([g, lo, hi], i) => {
+    const n = canc.filter((r) => r.days_to_bls >= lo && r.days_to_bls <= hi).length;
+    out.push({ table: 'timing', order: i, group: g, customers: null, cancelled: n, cancel_rate: canc.length ? n / canc.length : null, times_overall: null });
+  });
+  const dates = all.map((r) => r.installation_date).filter(Boolean).sort();
+  out.push({ table: 'overview', order: 0, group: 'All', customers: total, cancelled, cancel_rate: overall, times_overall: 1, cancelled_any_time: canc.length, from: dates[0] || null, to: dates[dates.length - 1] || null });
+  return out;
+},
+});
 </script>
+
+<script>
+const fmtDate = (s) => { if (!s) return '—'; const d = new Date(s + 'T00:00:00Z'); return isNaN(d) ? s : d3.utcFormat('%-d %b %Y')(d); };
+const sumNum = (f, fmt) => (el) => {
+  const s = dash.data('summary');
+  el.classList.toggle('dash-skeleton', s.status === 'loading');
+  el.textContent = s.status === 'ok' && s.data[0] && s.data[0][f] != null ? (fmt ? fmt(s.data[0][f]) : d3.format(',')(s.data[0][f])) : '—';
+};
+dash.draw('asof', sumNum('asof', fmtDate));
+</script>
+
+<script>
+const PAGE = 60;
+window.ncState = { show: '', partner: '', lic: '', term: '', welcome: '', status: 'enable', q: '', date: '', limit: PAGE };
+// Cards count the customers that match the filters (partner, licence, validity, status, activation date), ignoring the card and call-list picks and the search box
+const cardNum = (flag) => (el) => {
+  const d = dash.data('customers_view');
+  el.classList.toggle('dash-skeleton', d.status === 'loading');
+  const rows = d.status === 'ok' && window.ncState ? ncFiltered({ ignoreShow: true, keepDate: true }) : null;
+  el.textContent = rows ? d3.format(',')(flag ? rows.filter((r) => r[flag]).length : rows.length) : '—';
+};
+dash.draw('k-all', cardNum(null));
+dash.draw('k-hyper', cardNum('tier_hyper'));
+dash.draw('k-moderate', cardNum('tier_moderate'));
+dash.draw('k-low', cardNum('tier_low'));
+dash.draw('k-inactive', cardNum('tier_inactive'));
+dash.draw('k-nocontact', cardNum('no_contact_7d'));
+dash.draw('k-unreached', cardNum('never_reached'));
+dash.draw('k-nocalls', cardNum('no_calls'));
+dash.draw('k-welcome', cardNum('act_welcome'));
+const ncRedraw = (reset) => {
+  if (reset) window.ncState.limit = PAGE;
+  dash.draw('rows'); dash.draw('foot'); dash.draw('count'); dash.draw('partner-options'); dash.draw('term-options'); dash.draw('welcome-options'); dash.draw('cohort'); dash.draw('cohort-sub');
+  ['k-all', 'k-hyper', 'k-moderate', 'k-low', 'k-inactive', 'k-nocontact', 'k-unreached', 'k-nocalls', 'k-welcome', 'ins-term', 'cohort-term', 'a-start', 'a-welcome', 'a-quiet', 'a-partners'].forEach((n) => dash.draw(n));
+};
+document.querySelectorAll('#kpis .kpi').forEach((b) => b.addEventListener('click', () => {
+  const same = window.ncState.show === b.dataset.show;
+  window.ncState.show = same ? '' : b.dataset.show;
+  document.querySelectorAll('#kpis .kpi').forEach((x) => x.classList.toggle('on', x.dataset.show === window.ncState.show));
+  ncRedraw(true);
+}));
+[['f-partner', 'partner', 'change'], ['f-lic', 'lic', 'change'], ['f-term', 'term', 'change'], ['f-welcome', 'welcome', 'change'], ['f-status', 'status', 'change'], ['f-q', 'q', 'input']].forEach(([id, key, ev]) =>
+  document.querySelectorAll('#' + id).forEach((el) => el.addEventListener(ev, () => { window.ncState[key] = el.value.trim(); ncRedraw(true); })));
+
+const optionsFrom = (field, allLabel, stateKey) => (sel) => {
+  const d = dash.data('new_customers');
+  const vals = d.status === 'ok' ? [...new Set(d.data.map((r) => r[field]).filter(Boolean))].sort() : [];
+  sel.replaceChildren(new Option(allLabel, ''), ...vals.map((v) => new Option(v, v)));
+  sel.value = window.ncState[stateKey];
+};
+dash.draw('partner-options', (sel) => {
+  const rows = ncFiltered({ ignorePartner: true }) || [];
+  const counts = d3.rollups(rows, (v) => v.length, (r) => r.owner_partner || '—').sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const cur = window.ncState.partner;
+  if (cur && !counts.some(([p]) => p === cur)) counts.push([cur, 0]);
+  sel.replaceChildren(new Option(`All partners (${d3.format(',')(rows.length)})`, ''), ...counts.map(([p, n]) => new Option(`${p} (${d3.format(',')(n)})`, p)));
+  sel.value = cur;
+});
+dash.draw('lic-options', optionsFrom('license_type', 'All licenses', 'lic'));
+dash.draw('welcome-options', (sel) => {
+  const rows = ncFiltered({ ignoreWelcome: true }) || [];
+  const n = (t) => d3.format(',')(rows.filter((r) => r.welcome_call === t).length);
+  sel.replaceChildren(new Option(`Welcome call: all (${d3.format(',')(rows.length)})`, ''),
+    ...[['done', 'Welcome call done'], ['pending', 'Welcome call pending'], ['overseas', 'Overseas (not in CLM)']].map(([v, l]) => new Option(`${l} (${n(v)})`, v)));
+  sel.value = window.ncState.welcome;
+});
+dash.draw('term-options', (sel) => {
+  const rows = ncFiltered({ ignoreTerm: true }) || [];
+  const n = (t) => d3.format(',')(rows.filter((r) => r.licence_term === t).length);
+  sel.replaceChildren(new Option(`All validity (${d3.format(',')(rows.length)})`, ''),
+    ...['360 days', '1080 days', 'Other'].map((t) => new Option(`${t} (${n(t)})`, t)));
+  sel.value = window.ncState.term;
+});
+
+// Keep the table's column headers just under the frozen cards and filters
+document.querySelectorAll('.nc').forEach((root) => {
+  const fz = root.querySelector('.frozen');
+  if (!fz) return;
+  const set = () => root.style.setProperty('--nc-frozen', fz.offsetHeight + 'px');
+  set();
+  new ResizeObserver(set).observe(fz);
+});
+
+// Call remarks panel: a click on a "days ago" cell loads that customer's last connected calls
+window.ncNote = null;
+const openNote = (r) => {
+  window.ncNote = { sub: r.subscription_id, serial: r.serial, clm_row: r.clm_row, bot_row: r.bot_row };
+  dash.setParams({ clm_row: r.clm_row || 1, bot_row: r.bot_row || 1 });
+  document.querySelectorAll('#remarks').forEach((s) => { s.hidden = false; });
+  ['note-title', 'note-clm', 'note-bot'].forEach((n) => dash.draw(n));
+};
+const closeNote = () => { window.ncNote = null; document.querySelectorAll('#remarks').forEach((s) => { s.hidden = true; }); };
+document.querySelectorAll('#note-close').forEach((b) => b.addEventListener('click', closeNote));
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && window.ncNote) closeNote(); });
+document.addEventListener('click', (e) => {
+  if (!window.ncNote || !e.target.closest) return;
+  if (!e.target.closest('#remarks') && !e.target.closest('.lk')) closeNote();
+});
+dash.draw('note-title', (el) => {
+  const n = window.ncNote;
+  el.textContent = n ? `Subscription ${n.sub} · Serial ${n.serial}` : '—';
+});
+const noteBody = (el, src, rowKey, emptyText, render) => {
+  const n = window.ncNote;
+  el.replaceChildren();
+  const line = (cls, text) => { const d = document.createElement('div'); d.className = cls; d.textContent = text; el.append(d); return d; };
+  if (!n) { el.textContent = '—'; return; }
+  if (!n[rowKey]) { line('kv', emptyText); return; }
+  const d = dash.data(src);
+  if (d.status === 'error') { line('kv', 'Could not load this call.'); return; }
+  const r = d.status === 'ok' && d.data[0];
+  if (!r || String(r.subscription_id) !== String(n.sub)) { line('kv', 'Loading…'); return; }
+  render(r, line, el);
+};
+const whenText = (t) => { const d = new Date(String(t).replace(' ', 'T')); return isNaN(d) ? (t || '—') : d3.timeFormat('%-d %b %Y, %-I:%M %p')(d); };
+dash.draw('note-clm', (el) => noteBody(el, 'clm_remark', 'clm_row', 'No connected CLM call yet.', (r, line) => {
+  line('when', whenText(r.call_time));
+  line('kv', [r.agent && `Agent: ${r.agent}`, r.disposition && `Disposition: ${r.disposition}${r.sub_disposition ? ' / ' + r.sub_disposition : ''}`, r.talk_seconds && `Talk time: ${r.talk_seconds}s`].filter(Boolean).join(' · '));
+  const m = r.remarks && r.remarks.match(/Remarks:\s*([\s\S]*)$/);
+  line('txt', (m ? m[1] : r.remarks) || 'No remarks recorded.');
+}));
+dash.draw('note-bot', (el) => noteBody(el, 'bot_remark', 'bot_row', 'No connected BOT call yet.', (r, line, box) => {
+  line('when', whenText(r.call_time));
+  line('kv', [r.call_outcome, r.lead_outcome, r.duration_seconds && `${r.duration_seconds}s`].filter(Boolean).join(' · '));
+  line('txt', r.call_summary || r.feedback_summary || r.issue || r.problems_faced || 'No summary recorded.');
+}));
+
+const SHOW = { a_start: 'act_not_started', a_welcome: 'act_welcome', a_quiet: 'act_quiet', risk: 'cancellation_risk', hyper: 'tier_hyper', moderate: 'tier_moderate', low: 'tier_low', inactive: 'tier_inactive', unreached: 'never_reached', nocalls: 'no_calls', nocontact7: 'no_contact_7d', welcome: 'act_welcome' };
+function ncFiltered(opt = {}) {
+  const d = dash.data('customers_view');
+  if (d.status !== 'ok') return null;
+  const s = window.ncState;
+  return d.data.filter((r) =>
+    (!s.status || r.status === s.status) &&
+    (opt.ignorePartner || !s.partner || r.owner_partner === s.partner) &&
+    (!s.lic || r.license_type === s.lic) &&
+    (opt.ignoreTerm || !s.term || r.licence_term === s.term) &&
+    (opt.ignoreWelcome || !s.welcome || r.welcome_call === s.welcome) &&
+    ((opt.ignoreShow && !opt.keepDate) || !s.date || r.installation_date === s.date) &&
+    (opt.ignoreShow || !s.show || r[SHOW[s.show]]) &&
+    (opt.ignoreShow || !s.q || String(r.serial).includes(s.q) || String(r.subscription_id || '').includes(s.q)));
+}
+
+dash.draw('count', (el) => {
+  const rows = ncFiltered();
+  el.textContent = rows ? `${d3.format(',')(rows.length)} customer${rows.length === 1 ? '' : 's'}` : '—';
+});
+
+// The footer text doubles as the scroll trigger: when it comes into view, the next page of rows is drawn
+dash.draw('foot', {
+  mount: (el) => {
+    const io = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      const rows = ncFiltered();
+      if (rows && window.ncState.limit < rows.length) { window.ncState.limit += PAGE; dash.draw('rows'); dash.draw('foot'); }
+    }, { root: document, rootMargin: '0px 0px 400px 0px' });
+    io.observe(el);
+    return io;
+  },
+  update: (el) => {
+    const rows = ncFiltered();
+    if (!rows) { el.textContent = '—'; return; }
+    el.textContent = window.ncState.limit < rows.length ? 'Loading more as you scroll…' : rows.length ? 'End of list' : '';
+  },
+  unmount: (el, io) => io && io.disconnect(),
+});
+
+const daysText = (n) => (n <= 0 ? 'Today' : n === 1 ? '1 day ago' : `${n} days ago`);
+dash.draw('rows', (tb) => {
+  const d = dash.data('customers_view');
+  tb.replaceChildren();
+  const msg = (t) => { const td = tb.insertRow().insertCell(); td.colSpan = 7; td.className = 'foot'; td.textContent = t; };
+  if (d.status === 'loading') { msg('Loading customers…'); return; }
+  if (d.status === 'error') { msg('Could not load customers.'); return; }
+  const rows = ncFiltered();
+  if (!rows) return;
+  if (!rows.length) { msg('No customers match these filters.'); return; }
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  rows.slice(0, window.ncState.limit).forEach((r) => {
+    const tr = tb.insertRow();
+    tr.dataset.key = r.subscription_id;
+    const td = (cls) => { const c = tr.insertCell(); if (cls) c.className = cls; return c; };
+    const c1 = td();
+    c1.append(el('span', 'main', r.subscription_id || r.serial));
+    const sub = el('span', 'sm', `Serial ${r.serial} · ${r.license_type || '—'} · ${r.term_days == null ? 'validity —' : r.term_days + 1 + ' days'}`);
+    if (r.status === 'cancelled') sub.append(' · ', el('span', 'x', 'Cancelled'));
+    c1.append(sub);
+    const c2 = td();
+    c2.append(el('span', null, fmtDate(r.installation_date)), el('span', 'sm', r.age_days === 1 ? '1 day old' : `${r.age_days} days old`));
+    td().textContent = r.owner_partner || '—';
+    const wc = td('ct');
+    if (r.welcome_call === 'done') wc.textContent = 'Done';
+    else if (r.welcome_call === 'pending') { wc.classList.add('never'); wc.textContent = 'Pending'; }
+    else { wc.classList.add('muted'); wc.textContent = 'Overseas'; wc.title = 'Not in the Onboarding Sheet: overseas customer, not handled by CLM'; }
+    const wk = el('span', 'wk');
+    r.week_states.split(',').forEach((s, i) => {
+      const n = r['wk' + (i + 1)];
+      const chip = s === 'active' ? el('span', 'd act', `${n}d`) : s === 'none' ? el('span', 'd none', '0') : s === 'progress' ? el('span', 'd prog', `${n || 0}d`) : el('span', 'd fut', '–');
+      // Week 1 is days 1-6 after activation (activation day not counted); week N is days 7(N-1) to 7N-1
+      const inst = new Date(r.installation_date + 'T00:00:00Z');
+      const day = (k) => { const x = new Date(inst); x.setUTCDate(x.getUTCDate() + k); return x; };
+      const fmtD = d3.utcFormat('%-d %b'), start = day(i === 0 ? 1 : 7 * i), end = day(7 * i + 6), upto = day(r.age_days);
+      const range = `${fmtD(start)} – ${fmtD(end)} ${d3.utcFormat('%Y')(end)}`;
+      chip.title = `Week ${i + 1}: ${range}`;
+      wk.append(chip);
+    });
+    td('c').append(wk);
+    [[r.clm_days_ago, r.clm_connects, r.clm_tries], [r.bot_days_ago, r.bot_connects, r.bot_tries]].forEach(([days, con, tries]) => {
+      const c = td('ct');
+      if (days == null) { c.classList.add('never'); c.append(el('span', null, tries ? 'Never connected' : 'No calls'), el('span', 'sm', tries ? `${tries} ${tries === 1 ? 'try' : 'tries'}` : '')); }
+      else { if (days > 7) c.classList.add('old'); const b = el('span', 'lk', daysText(days)); b.setAttribute('role', 'button'); b.tabIndex = 0; b.title = 'Show call remarks'; b.onclick = () => openNote(r); b.onkeydown = (e) => { if (e.key === 'Enter') openNote(r); }; c.append(b, el('span', 'sm', `${con} of ${tries} connected`)); }
+    });
+  });
+});
+</script>
+
+<script>
+// Tabs: show one pane at a time
+document.querySelectorAll('.nc .tab').forEach((t) => t.addEventListener('click', () => {
+  document.querySelectorAll('.nc .tab').forEach((x) => x.classList.toggle('on', x === t));
+  document.querySelectorAll('#tab-customers').forEach((p) => { p.hidden = t.dataset.tab !== 'customers'; });
+  document.querySelectorAll('#tab-insights').forEach((p) => { p.hidden = t.dataset.tab !== 'insights'; });
+  if (t.dataset.tab !== 'customers' && window.ncNote) closeNote();
+}));
+
+const ACT_NAMES = { a_start: 'Not started using', a_welcome: 'Welcome call pending', a_quiet: 'Went quiet' };
+const showTab = (name) => document.querySelectorAll('.nc .tab').forEach((t) => { if (t.dataset.tab === name) t.click(); });
+document.querySelectorAll('.nc .go').forEach((b) => b.addEventListener('click', () => {
+  Object.assign(window.ncState, { show: b.dataset.go, status: 'enable', date: '' });
+  document.querySelectorAll('#f-status').forEach((s) => { s.value = 'enable'; });
+  document.querySelectorAll('#kpis .kpi').forEach((x) => x.classList.remove('on'));
+  ncRedraw(true); dash.draw('act-chip');
+  showTab('customers');
+  window.scrollTo(0, 0);
+}));
+document.querySelectorAll('#kpis .kpi').forEach((b) => b.addEventListener('click', () => dash.draw('act-chip')));
+dash.draw('act-chip', (el) => {
+  el.replaceChildren();
+  const st = window.ncState;
+  const chip = (text, clear) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'showing'; b.textContent = text + ' ✕'; b.style.marginRight = '6px';
+    b.onclick = () => { clear(); document.querySelectorAll('#kpis .kpi').forEach((x) => x.classList.toggle('on', x.dataset.show === window.ncState.show)); ncRedraw(true); dash.draw('act-chip'); };
+    el.append(b);
+  };
+  if (ACT_NAMES[st.show]) chip(`Call list: ${ACT_NAMES[st.show]}`, () => { window.ncState.show = ''; });
+  if (st.date) chip(`Activated ${d3.utcFormat('%a %-d %b')(new Date(st.date + 'T00:00:00Z'))}`, () => { window.ncState.date = ''; });
+});
+
+// Activation cohort popup
+const openCohort = () => { document.querySelectorAll('#cohort').forEach((m) => { m.hidden = false; }); dash.draw('cohort'); dash.draw('cohort-sub'); };
+const showCohortCustomers = (date, term) => {
+  Object.assign(window.ncState, { date, show: '', q: '' }, term === undefined ? {} : { term });
+  document.querySelectorAll('#f-q').forEach((i) => { i.value = ''; });
+  document.querySelectorAll('#kpis .kpi').forEach((x) => x.classList.toggle('on', x.dataset.show === ''));
+  closeCohort();
+  ncRedraw(true); dash.draw('act-chip');
+  window.scrollTo(0, 0);
+};
+const closeCohort = () => document.querySelectorAll('#cohort').forEach((m) => { m.hidden = true; });
+document.querySelectorAll('#open-cohort').forEach((b) => b.addEventListener('click', openCohort));
+document.querySelectorAll('#cohort-close').forEach((b) => b.addEventListener('click', closeCohort));
+document.querySelectorAll('#cohort').forEach((m) => m.addEventListener('click', (e) => { if (e.target === m) closeCohort(); }));
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeCohort(); });
+let cohortResize;
+window.addEventListener('resize', () => { clearTimeout(cohortResize); cohortResize = setTimeout(() => { if (document.querySelector('#cohort:not([hidden])')) dash.draw('cohort'); }, 150); });
+dash.draw('cohort-sub', (el) => {
+  const s = window.ncState, d = dash.data('summary');
+  const asof = d.status === 'ok' && d.data[0] ? fmtDate(d.data[0].asof) : '—';
+  el.textContent = [s.partner || 'All partners', s.lic || 'All licenses', s.term ? `${s.term} validity` : 'All validity', s.status === 'enable' ? 'Enabled' : s.status === 'cancelled' ? 'Cancelled' : 'All statuses'].join(' · ') + ` · usage through ${asof}`;
+});
+const usageTier = (f) => {
+  if (!f) return null;
+  if (f[f.length - 1] === '1') return 'dau';
+  if (f.slice(-7).includes('1')) return 'wau';
+  if (f.includes('1')) return 'mau';
+  return 'nau';
+};
+dash.draw('cohort-term', (el) => {
+  el.replaceChildren();
+  [['', 'All'], ['360 days', '360 days'], ['1080 days', '1080 days'], ['Other', 'Other']].forEach(([v, label]) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'seg-b' + (window.ncState.term === v ? ' on' : '');
+    b.textContent = label;
+    b.onclick = () => { window.ncState.term = v; ncRedraw(true); };
+    el.append(b);
+  });
+});
+const cohortFill = d3.scaleLinear().domain([0, 0.35, 0.7]).range(['#f3f7fe', '#a9c6f3', '#5f95e4']).clamp(true);
+dash.draw('cohort', (box) => {
+  box.replaceChildren();
+  const da = dash.data('daily_activity');
+  if (da.status === 'loading' || dash.data('customers_view').status === 'loading') { box.textContent = 'Loading…'; box.style.padding = '16px'; return; }
+  if (da.status === 'error') { box.textContent = 'Could not load daily activity.'; box.style.padding = '16px'; return; }
+  box.style.padding = '';
+  const flags = new Map(da.data.map((r) => [String(r.data_sheet_row), r.days]));
+  const allRows = (ncFiltered({ ignoreShow: true, ignoreTerm: true }) || []).map((r) => ({ date: r.installation_date, term: r.licence_term, f: flags.get(String(r.data_sheet_row)) || '' }));
+  const term = window.ncState.term;
+  const rows = allRows.filter((r) => !term || r.term === term);
+  const maxDays = Math.max(0, ...allRows.map((r) => r.f.length));
+  const groups = d3.rollups(rows, (v) => v, (r) => r.date).sort((a, b) => d3.ascending(a[0], b[0]));
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  // Fit the whole grid in the popup: row height from the space available, day columns share the width
+  const scroller = box.closest('.cohort-scroll');
+  const nRows = 1 + 1 + ['360 days', '1080 days', 'Other'].filter((x) => allRows.some((r) => r.term === x)).length + 1 + groups.length;
+  const availH = scroller ? scroller.clientHeight - 2 : 0, availW = scroller ? scroller.clientWidth - 2 : 0;
+  const rh = availH > 0 ? Math.max(15, Math.min(26, Math.floor(availH / nRows) - 1)) : 26;
+  const fixedW = [84, 58, 40, 40, 40, 40];
+  const dayW = availW > 0 && maxDays ? (availW - d3.sum(fixedW)) / maxDays : 44;
+  const pct = dayW >= 30 ? d3.format('.0%') : (x) => String(Math.round(x * 100));
+  const t = el('table', 'coh');
+  t.style.setProperty('--rh', rh + 'px');
+  t.style.setProperty('--cf', Math.max(10, Math.min(12, Math.round(rh * 0.55))) + 'px');
+  if (dayW < 24) t.style.tableLayout = 'auto';
+  const cg = t.appendChild(el('colgroup'));
+  fixedW.forEach((w) => { const col = cg.appendChild(el('col')); col.style.width = w + 'px'; });
+  for (let n = 1; n <= maxDays; n++) cg.appendChild(el('col'));
+  const h = t.createTHead().insertRow();
+  ['Installed on', 'Customers', 'DAU', 'WAU', 'MAU', 'NAU'].forEach((x, i) => h.append(el('th', i === 0 ? 'l' : null, x)));
+  for (let n = 1; n <= maxDays; n++) { const th = el('th', null, dayW >= 44 ? `Day ${n}` : `D${n}`); th.title = `Day ${n} after activation`; h.append(th); }
+  const tb = t.createTBody();
+  const fmtDay = d3.utcFormat('%-d %b');
+  const addRow = (label, v, cls, date, vterm) => {
+    const tr = tb.insertRow(); if (cls) tr.className = cls;
+    tr.dataset.key = label;
+    const c = (cl, txt) => { const td = tr.insertCell(); td.className = cl; td.textContent = txt; return td; };
+    c('l k', label);
+    const cc = c('k', '');
+    const lk = el('span', 'lk', d3.format(',')(v.length));
+    lk.setAttribute('role', 'button'); lk.tabIndex = 0; lk.title = date ? `Show the ${v.length} customers activated ${label}` : `Show these ${v.length} customers`;
+    const go = () => showCohortCustomers(date || '', vterm);
+    lk.onclick = go; lk.onkeydown = (e) => { if (e.key === 'Enter') go(); };
+    cc.append(lk);
+    const tiers = d3.rollup(v.filter((r) => r.f), (x) => x.length, (r) => usageTier(r.f));
+    ['dau', 'wau', 'mau', 'nau'].forEach((k) => c('k', v.some((r) => r.f) ? d3.format(',')(tiers.get(k) || 0) : '—'));
+    for (let n = 1; n <= maxDays; n++) {
+      const reached = v.filter((r) => r.f.length >= n);
+      if (!reached.length) { c('p na', ''); continue; }
+      const act = reached.filter((r) => r.f[n - 1] === '1').length, share = act / reached.length;
+      const td = c('p', pct(share));
+      td.style.background = cohortFill(share);
+      td.title = `${label} · Day ${n}: ${act} of ${reached.length} active (${d3.format('.0%')(share)})`;
+    }
+  };
+  if (!allRows.length) { box.textContent = 'No customers match these filters.'; box.style.padding = '16px'; return; }
+  // Validity split: one summary row per licence term, over all activation dates
+  addRow('All validity', allRows, term ? 'vgrp' : 'all', null, '');
+  ['360 days', '1080 days', 'Other'].forEach((t) => {
+    const v = allRows.filter((r) => r.term === t);
+    if (v.length) addRow(t, v, (term === t ? 'all' : 'vgrp') + ' split', null, t);
+  });
+  const sep = tb.insertRow(); sep.className = 'sep';
+  const sc = sep.insertCell(); sc.colSpan = 6 + maxDays; sc.className = 'l';
+  sc.textContent = `By activation date · ${term ? term + ' validity' : 'all validity'}`;
+  groups.forEach(([d, v]) => addRow(fmtDay(new Date(d + 'T00:00:00Z')), v, null, d));
+  box.append(t);
+});
+
+// Early Cancellation Signals: enabled customers, narrowed by the licence validity switch
+const sigRows = (ignoreTerm) => {
+  const d = dash.data('customers_view');
+  if (d.status !== 'ok') return null;
+  const t = window.ncState.term;
+  return d.data.filter((r) => r.status === 'enable' && (ignoreTerm || !t || r.licence_term === t));
+};
+const actNum = (flag) => (el) => {
+  el.classList.toggle('dash-skeleton', dash.data('customers_view').status === 'loading');
+  const rows = sigRows();
+  el.textContent = rows ? d3.format(',')(rows.filter((r) => r[flag]).length) : '—';
+};
+dash.draw('a-start', actNum('act_not_started'));
+dash.draw('a-welcome', actNum('act_welcome'));
+dash.draw('a-quiet', actNum('act_quiet'));
+dash.draw('ins-term', (el) => {
+  el.replaceChildren();
+  const rows = sigRows(true);
+  if (!rows) { el.textContent = '—'; return; }
+  [['', 'All'], ['360 days', '360 days'], ['1080 days', '1080 days'], ['Other', 'Other']].forEach(([v, label]) => {
+    const n = v ? rows.filter((r) => r.licence_term === v).length : rows.length;
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'seg-b' + (window.ncState.term === v ? ' on' : '');
+    b.textContent = `${label} (${d3.format(',')(n)})`;
+    b.onclick = () => { window.ncState.term = v; ncRedraw(true); };
+    el.append(b);
+  });
+});
+const actWhy = (fn) => (el) => {
+  const d = dash.data('actions');
+  const r = d.status === 'ok' && d.data[0];
+  el.textContent = r ? fn(r) : '—';
+};
+dash.draw('a-start-why', actWhy((r) => r.late_times == null ? 'Customers who start late cancel more often.'
+  : `Why: customers who first used it on day 4 or later cancelled ${d3.format('.1f')(r.late_times)} times as often as average.`));
+dash.draw('a-welcome-why', actWhy((r) => r.first14_share == null ? 'Most early cancellations happen in the first two weeks.'
+  : `Why: ${d3.format('.0%')(r.first14_share)} of cancellations within 90 days happen in the first 14 days.`));
+dash.draw('a-partners', (box) => {
+  const d = dash.data('customers_view');
+  box.replaceChildren();
+  if (d.status !== 'ok') { box.textContent = d.status === 'error' ? 'Could not load customers.' : 'Loading…'; return; }
+  const live = sigRows() || [];
+  const rows = d3.rollups(live, (v) => ({ n: v.length, o: v.filter((r) => r.overseas).length, wd: v.filter((r) => r.welcome_call === 'done').length, s: v.filter((r) => r.act_not_started).length, w: v.filter((r) => r.act_welcome).length, q: v.filter((r) => r.act_quiet).length }), (r) => r.owner_partner || '—')
+    .sort((a, b) => (b[1].s + b[1].w + b[1].q) - (a[1].s + a[1].w + a[1].q) || b[1].n - a[1].n);
+  const t = document.createElement('table');
+  const h = t.createTHead().insertRow();
+  [['Owner partner', ''], ['New customers', 'n'], ['Overseas', 'n'], ['Welcome call done', 'n'], ['Welcome call pending', 'n'], ['Not started using', 'n'], ['Went quiet', 'n']].forEach(([x, c]) => { const th = document.createElement('th'); th.textContent = x; th.className = c; h.append(th); });
+  const tb = t.createTBody();
+  rows.forEach(([p, v]) => {
+    const tr = tb.insertRow(); tr.dataset.key = p;
+    const c = (txt, cls) => { const td = tr.insertCell(); td.textContent = txt; if (cls) td.className = cls; return td; };
+    c(p); c(d3.format(',')(v.n), 'n');
+    c(v.o ? d3.format(',')(v.o) : '–', 'n muted');
+    const ind = v.n - v.o, wd = c(ind ? d3.format(',')(v.wd) : '–', 'n');
+    if (ind) { const pc = document.createElement('span'); pc.className = 'muted'; pc.textContent = ` (${d3.format('.0%')(v.wd / ind)})`; wd.append(pc); }
+    [v.w, v.s, v.q].forEach((x) => { const td = c(x ? d3.format(',')(x) : '–', 'n'); if (x) td.style.fontWeight = '600'; });
+  });
+  box.append(t);
+});
+
+const insRows = () => { const d = dash.data('insights'); return d.status === 'ok' ? d.data : null; };
+const insOverview = (f, fmt) => (el) => {
+  const d = dash.data('insights');
+  el.classList.toggle('dash-skeleton', d.status === 'loading');
+  const o = d.status === 'ok' && d.data.find((r) => r.table === 'overview');
+  el.textContent = o ? fmt(o) : '—';
+};
+const pct = d3.format('.1%');
+dash.draw('i-total', insOverview('customers', (o) => d3.format(',')(o.customers)));
+dash.draw('i-canc', insOverview('cancelled', (o) => d3.format(',')(o.cancelled)));
+dash.draw('i-rate', insOverview('cancel_rate', (o) => pct(o.cancel_rate)));
+dash.draw('i-any', insOverview('cancelled_any_time', (o) => d3.format(',')(o.cancelled_any_time)));
+dash.draw('i-range', insOverview('from', (o) => `activated ${fmtDate(o.from)} – ${fmtDate(o.to)}`));
+
+const insTable = (table) => (box) => {
+  const d = dash.data('insights');
+  box.replaceChildren();
+  if (d.status === 'loading') { box.className = 'dash-skeleton'; box.style.height = '120px'; return; }
+  box.className = ''; box.style.height = '';
+  if (d.status === 'error') { box.textContent = 'Could not load this table.'; return; }
+  const rows = d.data.filter((r) => r.table === table).sort((a, b) => a.order - b.order);
+  const ov = d.data.find((r) => r.table === 'overview');
+  const timing = table === 'timing';
+  const max = Math.max(...rows.map((r) => r.cancel_rate || 0), timing ? 0 : ov.cancel_rate) || 1;
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const t = el('table'); t.dataset.source = 'insights';
+  const h = t.createTHead().insertRow();
+  (timing ? [['Days after activation', ''], ['Cancelled', 'n'], ['Share of cancelled', 'n'], ['', 'bar']]
+    : [['Group', ''], ['Customers', 'n'], ['Cancelled', 'n'], ['Cancel rate', 'n'], ['', 'bar'], ['vs overall', 'n']])
+    .forEach(([txt, c]) => { const th = el('th', c, txt); h.append(th); });
+  const tb = t.createTBody();
+  rows.forEach((r) => {
+    const tr = tb.insertRow();
+    tr.dataset.key = table + ':' + r.group;
+    const cell = (cls, text) => { const c = tr.insertCell(); if (cls) c.className = cls; if (text != null) c.textContent = text; return c; };
+    cell(null, r.group);
+    if (!timing) cell('n', d3.format(',')(r.customers));
+    cell('n', d3.format(',')(r.cancelled));
+    cell('n', r.cancel_rate == null ? '—' : pct(r.cancel_rate));
+    const hi = !timing && r.times_overall != null && r.times_overall >= 1.3 && r.customers >= 20;
+    const bar = el('div', 'rb'); const fill = el('i', hi ? 'hi' : null); fill.style.width = ((r.cancel_rate || 0) / max * 100) + '%'; bar.append(fill);
+    if (!timing) { const tick = el('b'); tick.style.left = (ov.cancel_rate / max * 100) + '%'; bar.append(tick); }
+    tr.title = timing ? `${r.group}: ${r.cancelled} cancelled, ${pct(r.cancel_rate || 0)} of all cancelled`
+      : `${r.group}: ${r.cancelled} of ${r.customers} cancelled (${r.cancel_rate == null ? '—' : pct(r.cancel_rate)}); overall ${pct(ov.cancel_rate)}`;
+    cell('bar').append(bar);
+    if (!timing) cell('n').append(el('span', 'tx' + (hi ? ' hi' : ''), r.times_overall == null ? '—' : d3.format('.1f')(r.times_overall) + 'x'));
+  });
+  box.append(t);
+};
+['timing', 'first_use', 'partner', 'license', 'activation_day', 'week1', 'week2', 'trend'].forEach((k) => dash.draw('ins-' + k, insTable(k)));
+</script>
+
 </body>
 </html>
