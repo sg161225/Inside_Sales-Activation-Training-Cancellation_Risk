@@ -313,6 +313,24 @@ body { padding: 12px 20px 24px; }
 .nc .coh tr.sep td { background: var(--color-panel); color: var(--color-fg-muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; font-size: 10px; border-bottom: 1px solid var(--color-border-line); }
 .nc .note-head .seg { margin-left: 12px; }
 .nc .muted { color: var(--color-fg-muted); }
+.nc .usage-modal { align-items: center; }
+.nc .usage-box { background: var(--cds-surface-popover, var(--color-panel)); border: 1px solid var(--color-border-line); box-shadow: var(--cds-shadow-popover); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); width: min(760px, 100%); max-height: calc(100vh - 24px); box-sizing: border-box; overflow: auto; display: flex; flex-direction: column; gap: var(--cds-gap-md); }
+.nc .us-meta { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); line-height: 1.5; }
+.nc .us-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--cds-gap-sm); }
+.nc .us-stats div { border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: 8px 10px; }
+.nc .us-stats b { display: block; font-size: 20px; font-weight: 500; }
+.nc .us-stats span { font-size: 11px; color: var(--color-fg-muted); }
+.nc .us-grid { border-collapse: separate; border-spacing: 4px; width: 100%; font-size: 11px; }
+.nc .us-grid th { position: static; background: none; border: 0; padding: 0 4px 0 0; text-align: left; color: var(--color-fg-muted); font-weight: var(--cds-font-weight-medium); white-space: nowrap; }
+.nc .us-grid td { border: 0; padding: 5px 2px; text-align: center; border-radius: 5px; white-space: nowrap; line-height: 1.25; }
+.nc .us-grid td small { display: block; font-size: 10px; opacity: .8; }
+.nc .us-grid td.on { background: color-mix(in srgb, var(--color-ok) 22%, transparent); color: var(--color-ok); font-weight: var(--cds-font-weight-medium); }
+.nc .us-grid td.off { background: color-mix(in srgb, var(--color-bad) 10%, transparent); color: var(--color-bad); }
+.nc .us-grid td.act0 { box-shadow: inset 0 0 0 1px var(--color-fg); color: var(--color-fg); }
+.nc .us-grid td.fut { color: var(--color-fg-muted); opacity: .45; box-shadow: inset 0 0 0 1px var(--color-border-line); }
+.nc .us-grid td.blank { background: none; box-shadow: none; }
+.nc .us-legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 11px; color: var(--color-fg-muted); }
+.nc .us-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
 </style>
 
 <div class="nc">
@@ -456,7 +474,7 @@ body { padding: 12px 20px 24px; }
   </section>
 
   <section class="bar" id="filters">
-    <input type="search" id="f-q" placeholder="Search subscription or serial" aria-label="Search subscription or serial">
+    <input type="search" id="f-q" placeholder="Search ID, serial or executive" aria-label="Search subscription, serial or executive">
     <select class="dash-select" id="f-partner" aria-label="Owner partner" data-draw="partner-options" data-source="customers_view"></select>
     <select class="dash-select" id="f-lic" aria-label="License" data-draw="lic-options" data-source="new_customers"></select>
     <select class="dash-select" id="f-welcome" aria-label="Welcome call" data-draw="welcome-options" data-source="customers_view"></select>
@@ -479,6 +497,13 @@ body { padding: 12px 20px 24px; }
   </section>
   </div>
 
+  <div class="cohort-modal usage-modal" id="usage" role="dialog" aria-label="Day-wise usage" hidden>
+    <div class="usage-box">
+      <div class="note-head"><b data-draw="usage-title">Day-wise usage</b><button type="button" id="usage-close" aria-label="Close">✕ Close</button></div>
+      <div data-draw="usage" data-source="daily_activity"></div>
+    </div>
+  </div>
+
   <div class="cohort-modal" id="cohort" role="dialog" aria-label="Activation cohort" hidden>
     <div class="cohort-box">
       <div class="note-head"><b>Activation cohort: first 30 days</b><span class="cohort-sub" data-draw="cohort-sub">—</span><span class="seg" data-draw="cohort-term" data-source="customers_view"></span><button type="button" id="cohort-close" aria-label="Close">✕ Close</button></div>
@@ -497,6 +522,7 @@ body { padding: 12px 20px 24px; }
           <th data-field="subscription_id">Subscription</th>
           <th data-field="installation_date">Activated</th>
           <th data-field="owner_partner">Owner partner</th>
+          <th data-field="executive">Executive</th>
           <th data-field="welcome_call">Welcome call</th>
           <th class="c">Usage by week (active days)</th>
           <th data-field="clm_days_ago">Last CLM contact</th>
@@ -592,6 +618,7 @@ dash.calc('customers_view', {
   inputs: ['new_customers', 'clm_calls', 'bot_calls', 'daily_activity', 'onboarding'],
   fn: (customers, clmCalls, botCalls, daily, onboarding) => {
     const welcomeOf = new Map(onboarding.map((o) => [o.subscription_id, o.welcome_done ? 'done' : 'pending']));
+    const execOf = new Map(onboarding.map((o) => [o.subscription_id, o.executive]));
     const termOf = new Map(daily.map((d) => [String(d.data_sheet_row), d.term_days]));
     const termGroup = (t) => (t == null ? 'Other' : t >= 350 && t <= 370 ? '360 days' : t >= 1070 && t <= 1090 ? '1080 days' : 'Other');
     const today = new Date(); today.setHours(0, 0, 0, 0);
@@ -646,6 +673,7 @@ dash.calc('customers_view', {
       licence_term: termGroup(termOf.get(String(c.data_sheet_row))),
       act_not_started: !overseas && age >= 3 && [1, 2, 3, 4].every((w) => !c['wk' + w]),
       overseas,
+      executive: execOf.get(String(c.subscription_id)) || null,
       welcome_call: welcome,
       act_welcome: welcome === 'pending',
       act_quiet: !overseas && done.length >= 2 && last === 'none' && doneDays.slice(0, -1).some((n) => n > 0),
@@ -678,18 +706,19 @@ dash.calc('summary', {
   },
 });
 dash.loader('onboarding', {
-  description: 'Reads the Sub ID and Pending Buckets columns of the Onboarding Sheet (found by their header names). The welcome call is done when "Initial Onboarding" is not among the pending buckets.',
+  description: 'Reads the Sub ID, RM Name and Pending Buckets columns of the Onboarding Sheet (found by their header names). The welcome call is done when "Initial Onboarding" is not among the pending buckets; RM Name is the onboarding executive.',
   fn: ({ answer }) => {
     const a = answer && answer.content ? answer.content : answer;
     if (!a || !Array.isArray(a.values) || !a.values.length) throw new Error('The Onboarding Sheet returned no values.');
     const head = a.values[0].map((h) => String(h || '').trim().toLowerCase());
-    const iSub = head.indexOf('sub id'), iPend = head.indexOf('pending buckets');
+    const iSub = head.indexOf('sub id'), iPend = head.indexOf('pending buckets'), iRm = head.indexOf('rm name');
     if (iSub < 0 || iPend < 0) throw new Error('The Onboarding Sheet has no "Sub ID" or "Pending Buckets" column.');
     const rows = a.values.slice(1).filter((r) => r[iSub]).map((r) => {
       const pending = r[iPend] == null ? '' : String(r[iPend]);
-      return { subscription_id: String(r[iSub]).trim(), pending_buckets: pending, welcome_done: !/initial onboarding/i.test(pending) };
+      const rm = iRm < 0 || r[iRm] == null ? '' : String(r[iRm]).trim();
+      return { subscription_id: String(r[iSub]).trim(), executive: rm && rm !== '-' ? rm : null, pending_buckets: pending, welcome_done: !/initial onboarding/i.test(pending) };
     });
-    return { columns: ['subscription_id', 'pending_buckets', 'welcome_done'], rows };
+    return { columns: ['subscription_id', 'executive', 'pending_buckets', 'welcome_done'], rows };
   },
 });
 
@@ -926,7 +955,7 @@ function ncFiltered(opt = {}) {
     (opt.ignoreWelcome || !s.welcome || r.welcome_call === s.welcome) &&
     ((opt.ignoreShow && !opt.keepDate) || !s.date || r.installation_date === s.date) &&
     (opt.ignoreShow || !s.show || r[SHOW[s.show]]) &&
-    (opt.ignoreShow || !s.q || String(r.serial).includes(s.q) || String(r.subscription_id || '').includes(s.q)));
+    (opt.ignoreShow || !s.q || String(r.serial).includes(s.q) || String(r.subscription_id || '').includes(s.q) || String(r.executive || '').toLowerCase().includes(s.q.toLowerCase())));
 }
 
 dash.draw('count', (el) => {
@@ -957,7 +986,7 @@ const daysText = (n) => (n <= 0 ? 'Today' : n === 1 ? '1 day ago' : `${n} days a
 dash.draw('rows', (tb) => {
   const d = dash.data('customers_view');
   tb.replaceChildren();
-  const msg = (t) => { const td = tb.insertRow().insertCell(); td.colSpan = 7; td.className = 'foot'; td.textContent = t; };
+  const msg = (t) => { const td = tb.insertRow().insertCell(); td.colSpan = 8; td.className = 'foot'; td.textContent = t; };
   if (d.status === 'loading') { msg('Loading customers…'); return; }
   if (d.status === 'error') { msg('Could not load customers.'); return; }
   const rows = ncFiltered();
@@ -969,13 +998,19 @@ dash.draw('rows', (tb) => {
     tr.dataset.key = r.subscription_id;
     const td = (cls) => { const c = tr.insertCell(); if (cls) c.className = cls; return c; };
     const c1 = td();
-    c1.append(el('span', 'main', r.subscription_id || r.serial));
+    const idl = el('span', 'main lk', r.subscription_id || r.serial);
+    idl.setAttribute('role', 'button'); idl.tabIndex = 0; idl.title = 'Show day-wise usage';
+    idl.onclick = () => window.openUsage(r); idl.onkeydown = (e) => { if (e.key === 'Enter') window.openUsage(r); };
+    c1.append(idl);
     const sub = el('span', 'sm', `Serial ${r.serial} · ${r.license_type || '—'} · ${r.term_days == null ? 'validity —' : r.term_days + 1 + ' days'}`);
     if (r.status === 'cancelled') sub.append(' · ', el('span', 'x', 'Cancelled'));
     c1.append(sub);
     const c2 = td();
     c2.append(el('span', null, fmtDate(r.installation_date)), el('span', 'sm', r.age_days === 1 ? '1 day old' : `${r.age_days} days old`));
     td().textContent = r.owner_partner || '—';
+    const ex = td();
+    if (r.executive) ex.textContent = r.executive;
+    else { ex.classList.add('muted'); ex.textContent = r.overseas ? 'Overseas' : '—'; }
     const wc = td('ct');
     if (r.welcome_call === 'done') wc.textContent = 'Done';
     else if (r.welcome_call === 'pending') { wc.classList.add('never'); wc.textContent = 'Pending'; }
@@ -1052,6 +1087,71 @@ document.querySelectorAll('#cohort').forEach((m) => m.addEventListener('click', 
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeCohort(); });
 let cohortResize;
 window.addEventListener('resize', () => { clearTimeout(cohortResize); cohortResize = setTimeout(() => { if (document.querySelector('#cohort:not([hidden])')) dash.draw('cohort'); }, 150); });
+// Day-wise usage of one customer: a click on a subscription id in the list
+window.ncUsage = null;
+window.openUsage = (r) => {
+  window.ncUsage = r;
+  document.querySelectorAll('#usage').forEach((m) => { m.hidden = false; });
+  dash.draw('usage-title'); dash.draw('usage');
+};
+const closeUsage = () => { window.ncUsage = null; document.querySelectorAll('#usage').forEach((m) => { m.hidden = true; }); };
+document.querySelectorAll('#usage-close').forEach((b) => b.addEventListener('click', closeUsage));
+document.querySelectorAll('#usage').forEach((m) => m.addEventListener('click', (e) => { if (e.target === m) closeUsage(); }));
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && window.ncUsage) closeUsage(); });
+dash.draw('usage-title', (el) => {
+  const r = window.ncUsage;
+  el.textContent = r ? `Day-wise usage · Subscription ${r.subscription_id || '—'}` : 'Day-wise usage';
+});
+dash.draw('usage', (box) => {
+  const r = window.ncUsage;
+  box.replaceChildren();
+  if (!r) return;
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  box.append(el('div', 'us-meta', [`Serial ${r.serial}`, r.license_type, r.term_days == null ? null : `${r.term_days + 1} days validity`, r.owner_partner, r.executive ? `Executive: ${r.executive}` : (r.overseas ? 'Overseas' : null), r.status === 'cancelled' ? 'Cancelled' : null].filter(Boolean).join(' · ')));
+  const da = dash.data('daily_activity');
+  if (da.status === 'loading') { box.append(el('div', 'us-meta', 'Loading usage…')); return; }
+  if (da.status === 'error') { box.append(el('div', 'us-meta', 'Could not load daily usage.')); return; }
+  const rec = da.data.find((x) => String(x.data_sheet_row) === String(r.data_sheet_row));
+  const f = (rec && rec.days) || '';
+  const inst = new Date(r.installation_date + 'T00:00:00Z');
+  const day = (k) => { const x = new Date(inst); x.setUTCDate(x.getUTCDate() + k); return x; };
+  const fmt = d3.utcFormat('%-d %b'), fmtY = d3.utcFormat('%-d %b %Y'), wd = d3.utcFormat('%a');
+  const active = [...f].filter((c) => c === '1').length;
+  const lastOn = f.lastIndexOf('1') + 1;
+  const sinceLast = lastOn ? f.length - lastOn : null;
+  const stats = el('div', 'us-stats');
+  [[`${active} of ${f.length}`, 'days active so far'], [f.length ? d3.format('.0%')(active / f.length) : '—', 'of days used'],
+   [lastOn ? fmt(day(lastOn)) : 'Never', 'last used'], [sinceLast == null ? '—' : sinceLast === 0 ? 'On latest day' : `${sinceLast} day${sinceLast === 1 ? '' : 's'}`, 'without use since']]
+    .forEach(([v, l]) => { const d = el('div'); d.append(el('b', null, v), el('span', null, l)); stats.append(d); });
+  box.append(stats);
+  // Weeks as on the list: week 1 is days 1–6 after activation, week N is days 7(N-1) to 7N-1; day 0 is activation day
+  const t = el('table', 'us-grid'), tb = t.createTBody();
+  for (let w = 0; w < 5; w++) {
+    const tr = tb.insertRow();
+    const th = el('th', null, w === 0 ? 'Week 1' : `Week ${w + 1}`);
+    const wkDays = [...f.slice(w === 0 ? 0 : 7 * w - 1, 7 * w + 6)].filter((c) => c === '1').length;
+    th.append(el('small', 'sm', `${wkDays} active`));
+    tr.append(th);
+    for (let k = 7 * w; k < 7 * w + 7; k++) {
+      const td = tr.insertCell();
+      if (k > 30) { td.className = 'blank'; continue; }
+      const d = day(k);
+      td.title = `Day ${k} · ${d3.utcFormat('%A %-d %B %Y')(d)}`;
+      if (k === 0) { td.className = 'act0'; td.title += ' · activation day'; td.append(el('span', null, 'Activated'), el('small', null, `${wd(d)} ${fmt(d)}`)); continue; }
+      const c = f[k - 1];
+      td.className = c === '1' ? 'on' : c === '0' ? 'off' : 'fut';
+      td.title += c === '1' ? ' · used' : c === '0' ? ' · not used' : ' · no data yet';
+      td.append(el('span', null, c === '1' ? '✓ Used' : c === '0' ? 'Not used' : '—'), el('small', null, `${wd(d)} ${fmt(d)}`));
+    }
+  }
+  box.append(t);
+  const lg = el('div', 'us-legend');
+  [['on', 'Used the software that day'], ['off', 'Not used'], ['fut', 'No data yet (after the latest usage date)'], ['act0', 'Activation day (not counted)']].forEach(([c, l]) => {
+    const s = el('span'); const i = el('i'); i.className = ''; i.style.cssText = c === 'on' ? 'background:color-mix(in srgb,var(--color-ok) 22%,transparent)' : c === 'off' ? 'background:color-mix(in srgb,var(--color-bad) 10%,transparent)' : c === 'act0' ? 'box-shadow:inset 0 0 0 1px var(--color-fg)' : 'box-shadow:inset 0 0 0 1px var(--color-border-line)';
+    s.append(i, l); lg.append(s);
+  });
+  box.append(lg, el('div', 'us-meta', `Activated ${fmtY(inst)}. Usage data runs to ${f.length ? fmtY(day(f.length)) : fmtY(inst)}.`));
+});
 dash.draw('cohort-sub', (el) => {
   const s = window.ncState, d = dash.data('summary');
   const asof = d.status === 'ok' && d.data[0] ? fmtDate(d.data[0].asof) : '—';
