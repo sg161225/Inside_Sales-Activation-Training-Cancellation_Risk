@@ -242,6 +242,11 @@ body { padding: 12px 20px 24px; }
 .nc .note a { color: inherit; }
 .nc .legend { display: flex; flex-wrap: wrap; gap: var(--cds-gap-md); font-size: 11px; color: var(--color-fg-muted); }
 .nc .legend span { display: inline-flex; align-items: center; gap: 5px; }
+.nc .segtabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.nc .stab { font: inherit; font-size: var(--cds-font-size-body); background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: 999px; color: var(--color-fg-muted); padding: 6px 14px; cursor: pointer; }
+.nc .stab:hover { color: var(--color-fg); }
+.nc .stab.on { background: var(--color-fg); border-color: var(--color-fg); color: var(--color-bg, #fff); font-weight: var(--cds-font-weight-medium); }
+.nc .stab .sn { opacity: .7; font-variant-numeric: tabular-nums; margin-left: 4px; }
 .nc .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--color-border-line); }
 .nc .tab { font: inherit; font-size: var(--cds-font-size-body); background: transparent; border: 0; border-bottom: 2px solid transparent; color: var(--color-fg-muted); padding: 8px 14px; margin-bottom: -1px; cursor: pointer; }
 .nc .tab:hover { color: var(--color-fg); }
@@ -285,6 +290,8 @@ body { padding: 12px 20px 24px; }
 .nc .showing { font-size: var(--cds-font-size-caption); background: var(--color-panel); border: 1px solid var(--color-fg); border-radius: 999px; padding: 4px 10px; cursor: pointer; font-family: inherit; color: var(--color-fg); }
 .nc .showing[hidden] { display: none; }
 .nc #ins-partners td.n, .nc #ins-partners th.n { text-align: right; }
+.nc #ins-partners .tw { max-height: 440px; overflow: auto; }
+.nc #ins-partners thead th { position: sticky; top: 0; z-index: 1; background: var(--color-panel); }
 .nc .cohort-btn { font: inherit; font-size: var(--cds-font-size-caption); font-weight: var(--cds-font-weight-medium); background: var(--color-panel); color: var(--color-fg); border: 1px solid var(--color-fg); border-radius: var(--cds-radius); padding: 6px 12px; cursor: pointer; }
 .nc .cohort-btn:hover { background: color-mix(in srgb, var(--color-fg) 6%, var(--color-panel)); }
 .nc .cohort-modal { position: fixed; inset: 0; z-index: 20; background: color-mix(in srgb, #000 35%, transparent); display: flex; align-items: flex-start; justify-content: center; padding: 12px; }
@@ -334,6 +341,7 @@ body { padding: 12px 20px 24px; }
 </style>
 
 <div class="nc">
+  <nav class="segtabs" role="tablist" aria-label="Team" data-draw="seg-tabs" data-source="customers_view"></nav>
   <nav class="tabs" role="tablist">
     <button type="button" class="tab on" role="tab" data-tab="insights">Early Cancellation Signals</button>
     <button type="button" class="tab" role="tab" data-tab="customers">Activation Data</button>
@@ -403,7 +411,7 @@ body { padding: 12px 20px 24px; }
     <section class="caveats" id="ins-caveats">
       <b>How to read this</b>
       <ul>
-        <li>Inside Sales customers (same partner rules as the New customers tab) activated in the dates shown above, so every one has at least 60 days of history. Activation-day usage is not counted in the week figures.</li>
+        <li>Customers of the selected team activated in the dates shown above, so every one has at least 60 days of history. Activation-day usage is not counted in the week figures.</li>
         <li>Cancelled means the status is cancelled and the BLS date falls within 60 days of activation.</li>
         <li>Numbers are small. A gap below about 1.4x the overall rate can be chance, so treat it as unproven.</li>
         <li>About half of cancelled customers have a BLS date a year or more after activation. That is the licence end date, not the cancellation date, so they fall in “Over 90 days” and aren't counted as cancelled within 60 days.</li>
@@ -612,6 +620,10 @@ dash.loader('bot_remark', {
   },
 });
 
+// Team of a customer, from its owner partner (the Risk summary tab's P6 and P7 rules):
+// contains "CA Team" = Inside Sales - CA; starts with "Inside Sales" = Inside Sales; anything else = Channel Partner
+const SEGMENTS = ['Inside Sales', 'Inside Sales - CA', 'Channel Partner'];
+const segmentOf = (p) => { const x = String(p || '').toLowerCase(); return x.includes('ca team') ? 'Inside Sales - CA' : x.startsWith('inside sales') ? 'Inside Sales' : 'Channel Partner'; };
 dash.calc('customers_view', {
   title: 'Weekly activeness per customer',
   description: 'Marks each of weeks 1 to 4 as active, no usage, in progress or not started, and flags customers inactive last week or at cancellation risk.',
@@ -657,6 +669,7 @@ dash.calc('customers_view', {
     const neverReached = !overseas && !cl.last && !bo.last;
     return {
       ...c,
+      segment: segmentOf(c.owner_partner),
       week_states: weeks.join(','),
       completed_weeks: done.length,
       inactive_last_week: last === 'none',
@@ -753,9 +766,10 @@ dash.loader('cancel_data', {
 
 dash.calc('actions', {
   title: 'Sales actions today',
-  description: 'Counts enabled new customers on each call list (not started using, welcome call pending, went quiet), and pulls the matching evidence from the Aug–Oct history: how much more late starters cancel, and the share of early cancellations (within 90 days) that happen in the first 14 days.',
+  description: 'For each team, counts enabled new customers on each call list (not started using, welcome call pending, went quiet), and pulls the matching evidence from the Aug–Oct history: how much more late starters cancel, and the share of early cancellations (within 90 days) that happen in the first 14 days.',
   inputs: ['customers_view', 'insights'],
-  fn: (rows, ins) => {
+  fn: (allRows, allIns) => SEGMENTS.map((segment) => {
+    const rows = allRows.filter((r) => r.segment === segment), ins = allIns.filter((r) => r.segment === segment);
     const live = rows.filter((r) => r.status === 'enable');
     const g = (t, grp) => ins.find((r) => r.table === t && r.group === grp) || {};
     const early = ins.filter((r) => r.table === 'timing' && r.order <= 4);
@@ -763,29 +777,30 @@ dash.calc('actions', {
     const late = ins.filter((r) => r.table === 'first_use' && (r.group === 'Day 4-7' || r.group === 'Day 8-14'));
     const lateN = late.reduce((x, r) => x + r.customers, 0), lateC = sum(late);
     const ov = g('overview', 'All');
-    return [{
+    return {
+      segment,
       not_started: live.filter((r) => r.act_not_started).length,
       welcome: live.filter((r) => r.act_welcome).length,
       quiet: live.filter((r) => r.act_quiet).length,
       late_times: lateN && ov.cancel_rate ? (lateC / lateN) / ov.cancel_rate : null,
       first14_share: sum(early) ? sum(early.filter((r) => r.order <= 1)) / sum(early) : null,
-    }];
-  },
+    };
+  }),
 });
 
 dash.calc('insights', {
   title: 'Cancellation rate by early signal',
-  description: 'For each group of customers (by first use, activation-day use, week 1 and 2 usage, trend, licence type and partner) counts customers and those cancelled within 60 days of activation, and compares the rate with the overall rate. Also splits all cancelled customers by days from activation to BLS.',
+  description: 'For each team (Inside Sales, Inside Sales - CA, Channel Partner) and each group of customers (by first use, activation-day use, week 1 and 2 usage, trend, licence type and partner) counts customers and those cancelled within 60 days of activation, and compares the rate with the overall rate. Also splits all cancelled customers by days from activation to BLS.',
   inputs: ['cancel_data'],
-  fn: (rows) => {
-  const all = rows;
+  fn: (rows) => SEGMENTS.flatMap((segment) => {
+  const all = rows.filter((r) => segmentOf(r.owner_partner) === segment);
   const total = all.length;
   const cancelled = all.filter((r) => r.cancelled_in_window === 1).length;
   const overall = total ? cancelled / total : 0;
   const out = [];
   const add = (table, order, group, set) => {
     const n = set.length, c = set.filter((r) => r.cancelled_in_window === 1).length;
-    out.push({ table, order, group, customers: n, cancelled: c, cancel_rate: n ? c / n : null, times_overall: n && overall ? (c / n) / overall : null });
+    out.push({ segment, table, order, group, customers: n, cancelled: c, cancel_rate: n ? c / n : null, times_overall: n && overall ? (c / n) / overall : null });
   };
   const bands = (table, set, field, list) => list.forEach(([g, lo, hi], i) =>
     add(table, i, g, set.filter((r) => lo === null ? r[field] === null : r[field] !== null && r[field] >= lo && r[field] <= hi)));
@@ -807,12 +822,12 @@ dash.calc('insights', {
   const canc = all.filter((r) => String(r.status).toLowerCase() === 'cancelled' && r.days_to_bls !== null);
   [['0-7 days', 0, 7], ['8-14 days', 8, 14], ['15-30 days', 15, 30], ['31-60 days', 31, 60], ['61-90 days', 61, 90], ['Over 90 days', 91, Infinity]].forEach(([g, lo, hi], i) => {
     const n = canc.filter((r) => r.days_to_bls >= lo && r.days_to_bls <= hi).length;
-    out.push({ table: 'timing', order: i, group: g, customers: null, cancelled: n, cancel_rate: canc.length ? n / canc.length : null, times_overall: null });
+    out.push({ segment, table: 'timing', order: i, group: g, customers: null, cancelled: n, cancel_rate: canc.length ? n / canc.length : null, times_overall: null });
   });
   const dates = all.map((r) => r.installation_date).filter(Boolean).sort();
-  out.push({ table: 'overview', order: 0, group: 'All', customers: total, cancelled, cancel_rate: overall, times_overall: 1, cancelled_any_time: canc.length, from: dates[0] || null, to: dates[dates.length - 1] || null });
+  out.push({ segment, table: 'overview', order: 0, group: 'All', customers: total, cancelled, cancel_rate: overall, times_overall: 1, cancelled_any_time: canc.length, from: dates[0] || null, to: dates[dates.length - 1] || null });
   return out;
-},
+}),
 });
 </script>
 
@@ -828,7 +843,7 @@ dash.draw('asof', sumNum('asof', fmtDate));
 
 <script>
 const PAGE = 60;
-window.ncState = { show: '', partner: '', lic: '', term: '', welcome: '', status: 'enable', q: '', date: '', limit: PAGE };
+window.ncState = { segment: 'Inside Sales', show: '', partner: '', lic: '', term: '', welcome: '', status: 'enable', q: '', date: '', limit: PAGE };
 // Cards count the customers that match the filters (partner, licence, validity, status, activation date), ignoring the card and call-list picks and the search box
 const cardNum = (flag) => (el) => {
   const d = dash.data('customers_view');
@@ -848,8 +863,30 @@ dash.draw('k-welcome', cardNum('act_welcome'));
 const ncRedraw = (reset) => {
   if (reset) window.ncState.limit = PAGE;
   dash.draw('rows'); dash.draw('foot'); dash.draw('count'); dash.draw('partner-options'); dash.draw('term-options'); dash.draw('welcome-options'); dash.draw('cohort'); dash.draw('cohort-sub');
-  ['k-all', 'k-hyper', 'k-moderate', 'k-low', 'k-inactive', 'k-nocontact', 'k-unreached', 'k-nocalls', 'k-welcome', 'ins-term', 'cohort-term', 'a-start', 'a-welcome', 'a-quiet', 'a-partners'].forEach((n) => dash.draw(n));
+  ['k-all', 'k-hyper', 'k-moderate', 'k-low', 'k-inactive', 'k-nocontact', 'k-unreached', 'k-nocalls', 'k-welcome', 'ins-term', 'cohort-term', 'a-start', 'a-welcome', 'a-quiet', 'a-partners', 'seg-tabs', 'a-start-why', 'a-welcome-why', 'i-total', 'i-canc', 'i-rate', 'i-any', 'i-range',
+    'ins-timing', 'ins-first_use', 'ins-partner', 'ins-license', 'ins-activation_day', 'ins-week1', 'ins-week2', 'ins-trend'].forEach((n) => dash.draw(n));
 };
+// Team tabs: each team gets the same two views; switching clears the partner, date and call-list picks
+dash.draw('seg-tabs', (nav) => {
+  const d = dash.data('customers_view');
+  const live = d.status === 'ok' ? d.data.filter((r) => r.status === 'enable') : null;
+  nav.replaceChildren(...SEGMENTS.map((seg) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'stab' + (window.ncState.segment === seg ? ' on' : ''); b.setAttribute('role', 'tab');
+    b.setAttribute('aria-selected', String(window.ncState.segment === seg)); b.dataset.seg = seg;
+    b.append(seg);
+    if (live) { const n = document.createElement('span'); n.className = 'sn'; n.textContent = d3.format(',')(live.filter((r) => r.segment === seg).length); b.append(n); }
+    b.title = `${seg}: enabled customers in their first 30 days`;
+    b.onclick = () => {
+      if (window.ncState.segment === seg) return;
+      Object.assign(window.ncState, { segment: seg, partner: '', date: '', show: '' });
+      document.querySelectorAll('#kpis .kpi').forEach((x) => x.classList.toggle('on', x.dataset.show === ''));
+      if (window.ncNote) closeNote();
+      ncRedraw(true); dash.draw('act-chip');
+    };
+    return b;
+  }));
+});
 document.querySelectorAll('#kpis .kpi').forEach((b) => b.addEventListener('click', () => {
   const same = window.ncState.show === b.dataset.show;
   window.ncState.show = same ? '' : b.dataset.show;
@@ -948,6 +985,7 @@ function ncFiltered(opt = {}) {
   if (d.status !== 'ok') return null;
   const s = window.ncState;
   return d.data.filter((r) =>
+    (!s.segment || r.segment === s.segment) &&
     (!s.status || r.status === s.status) &&
     (opt.ignorePartner || !s.partner || r.owner_partner === s.partner) &&
     (!s.lic || r.license_type === s.lic) &&
@@ -1155,7 +1193,7 @@ dash.draw('usage', (box) => {
 dash.draw('cohort-sub', (el) => {
   const s = window.ncState, d = dash.data('summary');
   const asof = d.status === 'ok' && d.data[0] ? fmtDate(d.data[0].asof) : '—';
-  el.textContent = [s.partner || 'All partners', s.lic || 'All licenses', s.term ? `${s.term} validity` : 'All validity', s.status === 'enable' ? 'Enabled' : s.status === 'cancelled' ? 'Cancelled' : 'All statuses'].join(' · ') + ` · usage through ${asof}`;
+  el.textContent = [s.segment, s.partner || 'All partners', s.lic || 'All licenses', s.term ? `${s.term} validity` : 'All validity', s.status === 'enable' ? 'Enabled' : s.status === 'cancelled' ? 'Cancelled' : 'All statuses'].join(' · ') + ` · usage through ${asof}`;
 });
 const usageTier = (f) => {
   if (!f) return null;
@@ -1249,7 +1287,7 @@ const sigRows = (ignoreTerm) => {
   const d = dash.data('customers_view');
   if (d.status !== 'ok') return null;
   const t = window.ncState.term;
-  return d.data.filter((r) => r.status === 'enable' && (ignoreTerm || !t || r.licence_term === t));
+  return d.data.filter((r) => r.segment === window.ncState.segment && r.status === 'enable' && (ignoreTerm || !t || r.licence_term === t));
 };
 const actNum = (flag) => (el) => {
   el.classList.toggle('dash-skeleton', dash.data('customers_view').status === 'loading');
@@ -1274,7 +1312,7 @@ dash.draw('ins-term', (el) => {
 });
 const actWhy = (fn) => (el) => {
   const d = dash.data('actions');
-  const r = d.status === 'ok' && d.data[0];
+  const r = d.status === 'ok' && d.data.find((x) => x.segment === window.ncState.segment);
   el.textContent = r ? fn(r) : '—';
 };
 dash.draw('a-start-why', actWhy((r) => r.late_times == null ? 'Customers who start late cancel more often.'
@@ -1304,11 +1342,11 @@ dash.draw('a-partners', (box) => {
   box.append(t);
 });
 
-const insRows = () => { const d = dash.data('insights'); return d.status === 'ok' ? d.data : null; };
+const insRows = () => { const d = dash.data('insights'); return d.status === 'ok' ? d.data.filter((r) => r.segment === window.ncState.segment) : null; };
 const insOverview = (f, fmt) => (el) => {
   const d = dash.data('insights');
   el.classList.toggle('dash-skeleton', d.status === 'loading');
-  const o = d.status === 'ok' && d.data.find((r) => r.table === 'overview');
+  const o = d.status === 'ok' && insRows().find((r) => r.table === 'overview');
   el.textContent = o ? fmt(o) : '—';
 };
 const pct = d3.format('.1%');
@@ -1324,8 +1362,10 @@ const insTable = (table) => (box) => {
   if (d.status === 'loading') { box.className = 'dash-skeleton'; box.style.height = '120px'; return; }
   box.className = ''; box.style.height = '';
   if (d.status === 'error') { box.textContent = 'Could not load this table.'; return; }
-  const rows = d.data.filter((r) => r.table === table).sort((a, b) => a.order - b.order);
-  const ov = d.data.find((r) => r.table === 'overview');
+  const segRows = insRows();
+  const rows = segRows.filter((r) => r.table === table).sort((a, b) => a.order - b.order);
+  const ov = segRows.find((r) => r.table === 'overview');
+  if (!ov || !ov.customers) { box.textContent = 'No customers from this team in the history window.'; return; }
   const timing = table === 'timing';
   const max = Math.max(...rows.map((r) => r.cancel_rate || 0), timing ? 0 : ov.cancel_rate) || 1;
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
