@@ -203,6 +203,7 @@ body { padding: 12px 20px 24px; }
 .nc .kpi:hover { border-color: var(--color-fg-muted); }
 .nc .kpi.on { border-color: var(--color-fg); box-shadow: inset 0 0 0 1px var(--color-fg); }
 .nc .kpi .lbl { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.nc .kpi .val .pct { font-family: var(--font-anthropic-sans); font-size: var(--cds-font-size-body); color: var(--color-fg-muted); font-weight: 400; }
 .nc .kpi .val { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); font-variant-numeric: tabular-nums; line-height: 1.2; margin-top: 2px; }
 .nc .kpi.bad .val { color: var(--color-bad); }
 .nc .kpi.warn .val { color: var(--color-warn); }
@@ -849,7 +850,11 @@ const cardNum = (flag) => (el) => {
   const d = dash.data('customers_view');
   el.classList.toggle('dash-skeleton', d.status === 'loading');
   const rows = d.status === 'ok' && window.ncState ? ncFiltered({ ignoreShow: true, keepDate: true }) : null;
-  el.textContent = rows ? d3.format(',')(flag ? rows.filter((r) => r[flag]).length : rows.length) : '—';
+  if (!rows) { el.textContent = '—'; return; }
+  const n = flag ? rows.filter((r) => r[flag]).length : rows.length;
+  el.textContent = d3.format(',')(n);
+  // Share of the new customers in the card row (same filters), e.g. 692 (36%)
+  if (flag) { const pc = document.createElement('span'); pc.className = 'pct'; pc.textContent = ` (${rows.length ? Math.round(n / rows.length * 100) : 0}%)`; el.append(pc); }
 };
 dash.draw('k-all', cardNum(null));
 dash.draw('k-hyper', cardNum('tier_hyper'));
