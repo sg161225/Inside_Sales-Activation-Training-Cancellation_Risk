@@ -294,6 +294,10 @@ body { padding: 12px 20px 24px; }
 .nc #ins-partners .tw { max-height: 440px; overflow: auto; }
 .nc #ins-partners thead th { position: sticky; top: 0; z-index: 1; background: var(--color-panel); }
 .nc .cohort-btn { font: inherit; font-size: var(--cds-font-size-caption); font-weight: var(--cds-font-weight-medium); background: var(--color-panel); color: var(--color-fg); border: 1px solid var(--color-fg); border-radius: var(--cds-radius); padding: 6px 12px; cursor: pointer; }
+.nc .csv-btn { font-weight: 400; padding: 4px 10px; border-color: var(--color-border-line); }
+.nc .csv-btn.done { border-color: var(--color-fg); }
+.nc .note-head .csv-btn { margin-left: auto; }
+.nc .note-head .csv-btn + button { margin-left: 8px; }
 .nc .cohort-btn:hover { background: color-mix(in srgb, var(--color-fg) 6%, var(--color-panel)); }
 .nc .cohort-modal { position: fixed; inset: 0; z-index: 20; background: color-mix(in srgb, #000 35%, transparent); display: flex; align-items: flex-start; justify-content: center; padding: 12px; }
 .nc .cohort-modal[hidden] { display: none; }
@@ -381,12 +385,13 @@ body { padding: 12px 20px 24px; }
     </section>
 
     <section id="ins-partners">
-      <div class="gh" style="margin-bottom:6px">By owner partner <span>enabled customers in their first 30 days · welcome call from the Onboarding Sheet; overseas customers are not handled by CLM</span></div>
+      <div class="gh" style="margin-bottom:6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">By owner partner <span>enabled customers in their first 30 days · welcome call from the Onboarding Sheet; overseas customers are not handled by CLM</span><button type="button" class="cohort-btn csv-btn" id="csv-partners" style="margin-left:auto" title="Download this table as a CSV file">⤓ Export CSV</button></div>
       <div class="tw"><div data-draw="a-partners" data-source="customers_view"></div></div>
     </section>
 
     <details class="evidence">
       <summary>See the evidence (Aug–Oct cancellation history)</summary>
+      <div><button type="button" class="cohort-btn csv-btn" id="csv-evidence" title="Download every evidence table for this team as one CSV file">⤓ Export evidence tables (CSV)</button></div>
       <section class="ins-top" id="ins-overview" data-source="insights">
         <div class="stat"><div class="lbl">Customers studied</div><div class="val" data-draw="i-total">—</div><div class="hint" data-draw="i-range">—</div></div>
         <div class="stat"><div class="lbl">Cancelled within 60 days</div><div class="val" data-draw="i-canc">—</div><div class="hint">of activation</div></div>
@@ -494,6 +499,7 @@ body { padding: 12px 20px 24px; }
       <option value="">All statuses</option>
     </select>
     <button type="button" class="cohort-btn" id="open-cohort">▦ Activation cohort (first 30 days)</button>
+    <button type="button" class="cohort-btn csv-btn" id="csv-list" title="Download every customer that matches these filters as a CSV file">⤓ Export CSV</button>
     <span data-draw="act-chip"></span>
     <span class="meta"><span data-draw="count">—</span> · usage through <span data-draw="asof" data-source="summary" data-field="asof" data-row="0">—</span></span>
   </section>
@@ -508,14 +514,14 @@ body { padding: 12px 20px 24px; }
 
   <div class="cohort-modal usage-modal" id="usage" role="dialog" aria-label="Day-wise usage" hidden>
     <div class="usage-box">
-      <div class="note-head"><b data-draw="usage-title">Day-wise usage</b><button type="button" id="usage-close" aria-label="Close">✕ Close</button></div>
+      <div class="note-head"><b data-draw="usage-title">Day-wise usage</b><button type="button" class="cohort-btn csv-btn" id="csv-usage" title="Download this customer's day-wise usage as a CSV file">⤓ Export CSV</button><button type="button" id="usage-close" aria-label="Close">✕ Close</button></div>
       <div data-draw="usage" data-source="daily_activity"></div>
     </div>
   </div>
 
   <div class="cohort-modal" id="cohort" role="dialog" aria-label="Activation cohort" hidden>
     <div class="cohort-box">
-      <div class="note-head"><b>Activation cohort: first 30 days</b><span class="cohort-sub" data-draw="cohort-sub">—</span><span class="seg" data-draw="cohort-term" data-source="customers_view"></span><button type="button" id="cohort-close" aria-label="Close">✕ Close</button></div>
+      <div class="note-head"><b>Activation cohort: first 30 days</b><span class="cohort-sub" data-draw="cohort-sub">—</span><span class="seg" data-draw="cohort-term" data-source="customers_view"></span><button type="button" class="cohort-btn csv-btn" id="csv-cohort" title="Download this cohort as a CSV file">⤓ Export CSV</button><button type="button" id="cohort-close" aria-label="Close">✕ Close</button></div>
       <div class="cohort-scroll"><div data-draw="cohort" data-source="daily_activity"></div></div>
       <div class="legend cohort-legend">
         <span><b>DN</b>: % of customers who used it on day N after activation</span>
@@ -1248,7 +1254,7 @@ dash.draw('cohort', (box) => {
   for (let n = 1; n <= maxDays; n++) cg.appendChild(el('col'));
   const h = t.createTHead().insertRow();
   ['Installed on', 'Customers', 'DAU', 'WAU', 'MAU', 'NAU'].forEach((x, i) => h.append(el('th', i === 0 ? 'l' : null, x)));
-  for (let n = 1; n <= maxDays; n++) { const th = el('th', null, dayW >= 44 ? `Day ${n}` : `D${n}`); th.title = `Day ${n} after activation`; h.append(th); }
+  for (let n = 1; n <= maxDays; n++) { const th = el('th', null, dayW >= 44 ? `Day ${n}` : `D${n}`); th.dataset.csv = `Day ${n} active %`; th.title = `Day ${n} after activation`; h.append(th); }
   const tb = t.createTBody();
   const fmtDay = d3.utcFormat('%-d %b');
   const addRow = (label, v, cls, date, vterm) => {
@@ -1269,6 +1275,7 @@ dash.draw('cohort', (box) => {
       if (!reached.length) { c('p na', ''); continue; }
       const act = reached.filter((r) => r.f[n - 1] === '1').length, share = act / reached.length;
       const td = c('p', pct(share));
+      td.dataset.csv = (share * 100).toFixed(1);
       td.style.background = cohortFill(share);
       td.title = `${label} · Day ${n}: ${act} of ${reached.length} active (${d3.format('.0%')(share)})`;
     }
@@ -1324,13 +1331,13 @@ dash.draw('a-start-why', actWhy((r) => r.late_times == null ? 'Customers who sta
   : `Why: customers who first used it on day 4 or later cancelled ${d3.format('.1f')(r.late_times)} times as often as average.`));
 dash.draw('a-welcome-why', actWhy((r) => r.first14_share == null ? 'Most early cancellations happen in the first two weeks.'
   : `Why: ${d3.format('.0%')(r.first14_share)} of cancellations within 90 days happen in the first 14 days.`));
+const partnerAgg = () => d3.rollups(sigRows() || [], (v) => ({ n: v.length, o: v.filter((r) => r.overseas).length, wd: v.filter((r) => r.welcome_call === 'done').length, s: v.filter((r) => r.act_not_started).length, w: v.filter((r) => r.act_welcome).length, q: v.filter((r) => r.act_quiet).length }), (r) => r.owner_partner || '—')
+    .sort((a, b) => (b[1].s + b[1].w + b[1].q) - (a[1].s + a[1].w + a[1].q) || b[1].n - a[1].n);
 dash.draw('a-partners', (box) => {
   const d = dash.data('customers_view');
   box.replaceChildren();
   if (d.status !== 'ok') { box.textContent = d.status === 'error' ? 'Could not load customers.' : 'Loading…'; return; }
-  const live = sigRows() || [];
-  const rows = d3.rollups(live, (v) => ({ n: v.length, o: v.filter((r) => r.overseas).length, wd: v.filter((r) => r.welcome_call === 'done').length, s: v.filter((r) => r.act_not_started).length, w: v.filter((r) => r.act_welcome).length, q: v.filter((r) => r.act_quiet).length }), (r) => r.owner_partner || '—')
-    .sort((a, b) => (b[1].s + b[1].w + b[1].q) - (a[1].s + a[1].w + a[1].q) || b[1].n - a[1].n);
+  const rows = partnerAgg();
   const t = document.createElement('table');
   const h = t.createTHead().insertRow();
   [['Owner partner', ''], ['New customers', 'n'], ['Overseas', 'n'], ['Welcome call done', 'n'], ['Welcome call pending', 'n'], ['Not started using', 'n'], ['Went quiet', 'n']].forEach(([x, c]) => { const th = document.createElement('th'); th.textContent = x; th.className = c; h.append(th); });
@@ -1399,6 +1406,100 @@ const insTable = (table) => (box) => {
   box.append(t);
 };
 ['timing', 'first_use', 'partner', 'license', 'activation_day', 'week1', 'week2', 'trend'].forEach((k) => dash.draw('ins-' + k, insTable(k)));
+
+// CSV exports. In Claude the file goes through the viewer's download prompt; on other hosts (GitHub page) it is a normal browser download
+const csvDl = window.claude && window.claude.use ? window.claude.use('downloads').catch(() => null) : Promise.resolve(null);
+const csvCell = (v) => {
+  let x = v == null ? '' : String(v);
+  if (typeof v === 'string' && /^[=+\-@\t\r]/.test(x) && !/^-?\d/.test(x)) x = "'" + x; // stop spreadsheet apps reading text as a formula
+  return /[",\r\n]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x;
+};
+const csvToday = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const csvFlash = (btn, text) => { if (!btn) return; const was = btn.dataset.label || btn.textContent; btn.dataset.label = was; btn.textContent = text; btn.classList.add('done'); clearTimeout(btn._t); btn._t = setTimeout(() => { btn.textContent = was; btn.classList.remove('done'); }, 2500); };
+const csvSave = async (name, header, rows, btn) => {
+  if (!rows.length) { csvFlash(btn, 'Nothing to export'); return; }
+  const text = '\ufeff' + [header, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n');
+  const filename = `${name} - ${csvToday()}.csv`.replace(/[\\/:*?"<>|]+/g, '-');
+  const dl = await csvDl;
+  if (dl) {
+    try { await dl.save({ filename, data: text }); csvFlash(btn, '✓ Saved'); }
+    catch (e) { csvFlash(btn, e && e.code === 'declined' ? 'Cancelled' : e && e.code === 'rate_limited' ? 'Try again in a moment' : 'Could not export'); }
+    return;
+  }
+  if (window.claude) { csvFlash(btn, 'Export not available here'); return; }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+  a.download = filename; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  csvFlash(btn, '✓ Downloaded');
+};
+const onCsv = (id, fn) => document.querySelectorAll('#' + id).forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); fn(b); }));
+const yn = (x) => (x ? 'Yes' : 'No');
+const team = () => window.ncState.segment || 'All teams';
+
+// Activation Data: every customer matching the filters, call-list pick and search (not just the rows drawn so far)
+onCsv('csv-list', (btn) => {
+  const rows = ncFiltered() || [];
+  const head = ['Subscription ID', 'Serial', 'Team', 'Owner partner', 'Executive', 'Activated', 'Age (days)', 'Licence type', 'Validity (days)', 'Validity group', 'Status',
+    'Welcome call', 'Week 1 active days', 'Week 2 active days', 'Week 3 active days', 'Week 4 active days', 'Activity tier', 'Active days last 2 weeks',
+    'Last connected CLM call', 'CLM days ago', 'CLM connected', 'CLM tries', 'Last connected BOT call', 'BOT days ago', 'BOT connected', 'BOT tries',
+    'Not started using', 'Went quiet', 'Never reached', 'No calls', 'No contact in 7 days'];
+  const tier = { hyper: 'Hyper active', moderate: 'Moderate active', low: 'Low active', inactive: 'Inactive' };
+  const wc = { done: 'Done', pending: 'Pending', overseas: 'Overseas' };
+  const body = rows.map((r) => {
+    const st = r.week_states.split(',');
+    return [r.subscription_id, r.serial, r.segment, r.owner_partner, r.executive || '', r.installation_date, r.age_days, r.license_type, r.term_days == null ? '' : r.term_days + 1, r.licence_term, r.status,
+      wc[r.welcome_call] || r.welcome_call, ...[1, 2, 3, 4].map((w) => (st[w - 1] === 'future' ? '' : r['wk' + w] || 0)), tier[r.activity_tier] || '', r.active_last_14d,
+      r.clm_last || '', r.clm_days_ago ?? '', r.clm_connects, r.clm_tries, r.bot_last || '', r.bot_days_ago ?? '', r.bot_connects, r.bot_tries,
+      yn(r.act_not_started), yn(r.act_quiet), yn(r.never_reached), yn(r.no_calls), yn(r.no_contact_7d)];
+  });
+  const s = window.ncState;
+  csvSave([team(), 'customers', s.partner, s.show && (ACT_NAMES[s.show] || s.show), s.date].filter(Boolean).join(' - '), head, body, btn);
+});
+
+// Early Cancellation Signals: the partner table
+onCsv('csv-partners', (btn) => {
+  const body = partnerAgg().map(([p, v]) => { const ind = v.n - v.o; return [p, v.n, v.o, ind ? v.wd : '', ind ? (v.wd / ind * 100).toFixed(1) : '', v.w, v.s, v.q]; });
+  csvSave(`${team()} - partners${window.ncState.term ? ' - ' + window.ncState.term : ''}`, ['Owner partner', 'New customers', 'Overseas', 'Welcome call done', 'Welcome call done % (of Indian customers)', 'Welcome call pending', 'Not started using', 'Went quiet'], body, btn);
+});
+
+// Early Cancellation Signals: every evidence table for the team, one row per group
+onCsv('csv-evidence', (btn) => {
+  const names = { overview: 'All customers studied', timing: 'When cancellations happen', first_use: 'First use after activation', partner: 'Partner', license: 'Licence type', activation_day: 'Used on activation day', week1: 'Week 1 usage', week2: 'Week 2 usage', trend: 'Week 1 to week 2 trend' };
+  const order = Object.keys(names);
+  const body = (insRows() || []).slice().sort((a, b) => order.indexOf(a.table) - order.indexOf(b.table) || a.order - b.order)
+    .map((r) => [names[r.table] || r.table, r.table === 'overview' ? `Activated ${r.from || ''} to ${r.to || ''}` : r.group, r.customers ?? '', r.cancelled,
+      r.cancel_rate == null ? '' : (r.cancel_rate * 100).toFixed(1), r.times_overall == null ? '' : r.times_overall.toFixed(2)]);
+  csvSave(`${team()} - cancellation evidence`, ['Table', 'Group', 'Customers', 'Cancelled (within 60 days; all cancelled for timing)', 'Cancel rate % (share of cancelled for timing)', 'Times the overall rate'], body, btn);
+});
+
+// Activation cohort: the grid as shown, with exact percentages
+onCsv('csv-cohort', (btn) => {
+  const t = document.querySelector('[data-draw="cohort"] table');
+  if (!t) { csvFlash(btn, 'Nothing to export'); return; }
+  const txt = (c) => (c.dataset.csv != null ? c.dataset.csv : c.textContent.trim());
+  const head = [...t.tHead.rows[0].cells].map(txt);
+  const body = [...t.tBodies[0].rows].filter((tr) => tr.cells.length > 1).map((tr) => [...tr.cells].map(txt));
+  csvSave(`${team()} - activation cohort${window.ncState.term ? ' - ' + window.ncState.term : ''}`, head, body, btn);
+});
+
+// Day-wise usage of the customer in the popup
+onCsv('csv-usage', (btn) => {
+  const r = window.ncUsage;
+  if (!r) return;
+  const da = dash.data('daily_activity');
+  const rec = da.status === 'ok' && da.data.find((x) => String(x.data_sheet_row) === String(r.data_sheet_row));
+  const f = (rec && rec.days) || '';
+  const inst = new Date(r.installation_date + 'T00:00:00Z');
+  const body = [];
+  for (let k = 0; k <= 30; k++) {
+    const d = new Date(inst); d.setUTCDate(d.getUTCDate() + k);
+    const c = f[k - 1];
+    body.push([r.subscription_id, r.serial, k, d.toISOString().slice(0, 10), d3.utcFormat('%A')(d), k === 0 ? 0 : Math.floor(k / 7) + 1,
+      k === 0 ? 'Activation day' : c === '1' ? 'Used' : c === '0' ? 'Not used' : 'No data yet']);
+  }
+  csvSave(`Usage - ${r.subscription_id || r.serial}`, ['Subscription ID', 'Serial', 'Day after activation', 'Date', 'Weekday', 'Week', 'Usage'], body, btn);
+});
 </script>
 
 </body>
