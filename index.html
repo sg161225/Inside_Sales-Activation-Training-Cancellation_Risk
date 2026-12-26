@@ -857,6 +857,17 @@ dash.draw('asof', sumNum('asof', fmtDate));
 const PAGE = 60;
 window.ncState = { segment: 'Inside Sales', show: '', partner: '', lic: '', term: '', welcome: '', status: 'enable', q: '', date: '', limit: PAGE };
 // Cards count the customers that match the filters (partner, licence, validity, status, activation date), ignoring the card and call-list picks and the search box
+// The activity cards split every customer into one group, so their percentages are rounded together to add up to 100
+// (largest remainder: round down, then give the leftover points to the groups with the biggest fractions)
+const TIER_FLAGS = ['tier_hyper', 'tier_moderate', 'tier_low', 'tier_inactive', 'tier_new'];
+const tierPct = (rows, flag) => {
+  if (!rows.length) return 0;
+  const raw = TIER_FLAGS.map((f) => rows.filter((r) => r[f]).length / rows.length * 100);
+  const out = raw.map(Math.floor);
+  let left = Math.round(raw.reduce((x, v) => x + v, 0)) - out.reduce((x, v) => x + v, 0);
+  raw.map((v, i) => [v - Math.floor(v), i]).sort((x, y) => y[0] - x[0]).forEach(([, i]) => { if (left > 0) { out[i] += 1; left -= 1; } });
+  return out[TIER_FLAGS.indexOf(flag)];
+};
 const cardNum = (flag) => (el) => {
   const d = dash.data('customers_view');
   el.classList.toggle('dash-skeleton', d.status === 'loading');
@@ -865,7 +876,7 @@ const cardNum = (flag) => (el) => {
   const n = flag ? rows.filter((r) => r[flag]).length : rows.length;
   el.textContent = d3.format(',')(n);
   // Share of the new customers in the card row (same filters), e.g. 692 (36%)
-  if (flag) { const pc = document.createElement('span'); pc.className = 'pct'; pc.textContent = ` (${rows.length ? Math.round(n / rows.length * 100) : 0}%)`; el.append(pc); }
+  if (flag) { const pc = document.createElement('span'); pc.className = 'pct'; pc.textContent = ` (${TIER_FLAGS.includes(flag) ? tierPct(rows, flag) : rows.length ? Math.round(n / rows.length * 100) : 0}%)`; el.append(pc); }
 };
 dash.draw('k-all', cardNum(null));
 dash.draw('k-hyper', cardNum('tier_hyper'));
