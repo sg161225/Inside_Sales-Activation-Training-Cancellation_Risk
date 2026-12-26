@@ -456,7 +456,7 @@ body { padding: 12px 20px 24px; }
       <button type="button" class="kpi warn" data-show="inactive" id="kpi-inactive" data-embeddable>
         <div class="lbl">Inactive</div>
         <div class="val" data-draw="k-inactive" data-source="customers_view">—</div>
-        <div class="hint">0 days every week</div>
+        <div class="hint">no usage yet, incl. this week</div>
       </button>
       <button type="button" class="kpi" data-show="new" id="kpi-new" data-embeddable title="Activated in the last 6 days: week 1 (days 1–6 after activation) is not complete yet, so they have no activity group">
         <div class="lbl">First week in progress</div>
@@ -671,10 +671,12 @@ dash.calc('customers_view', {
     const done = weeks.map((s, i) => [s, i]).filter(([s]) => s === 'active' || s === 'none');
     const last = done.length ? done[done.length - 1][0] : null;
     const doneDays = done.map(([, i]) => c['wk' + (i + 1)] || 0);
+    // Active days so far in the week still running: a customer with 0 in every completed week but usage this week is low active, not inactive
+    const runDays = weeks.includes('progress') ? c['wk' + (weeks.indexOf('progress') + 1)] || 0 : 0;
     const tier = !doneDays.length ? null
       : doneDays.every((n) => n >= 3) ? 'hyper'
       : doneDays.every((n) => n >= 1) ? 'moderate'
-      : doneDays.every((n) => n === 0) ? 'inactive'
+      : doneDays.every((n) => n === 0) ? (runDays > 0 ? 'low' : 'inactive')
       : 'low';
     const welcome = welcomeOf.get(String(c.subscription_id)) || 'overseas';
     const overseas = welcome === 'overseas';
