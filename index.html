@@ -458,6 +458,11 @@ body { padding: 12px 20px 24px; }
         <div class="val" data-draw="k-inactive" data-source="customers_view">—</div>
         <div class="hint">0 days every week</div>
       </button>
+      <button type="button" class="kpi" data-show="new" id="kpi-new" data-embeddable title="Activated in the last 6 days: week 1 (days 1–6 after activation) is not complete yet, so they have no activity group">
+        <div class="lbl">First week in progress</div>
+        <div class="val" data-draw="k-new" data-source="customers_view">—</div>
+        <div class="hint">too new to judge</div>
+      </button>
       </div>
     </div>
     <div class="grp" id="grp-calls">
@@ -681,7 +686,7 @@ dash.calc('customers_view', {
       completed_weeks: done.length,
       inactive_last_week: last === 'none',
       activity_tier: tier,
-      tier_hyper: tier === 'hyper', tier_moderate: tier === 'moderate', tier_low: tier === 'low', tier_inactive: tier === 'inactive',
+      tier_hyper: tier === 'hyper', tier_moderate: tier === 'moderate', tier_low: tier === 'low', tier_inactive: tier === 'inactive', tier_new: tier === null,
       cancellation_risk: tier === 'inactive' && neverReached,
       clm_tries: cl.tries, clm_connects: cl.connects, clm_row: cl.row || null, bot_row: bo.row || null, clm_last: cl.last, clm_days_ago: cl.last ? daysAgo(cl.last) : null,
       bot_tries: bo.tries, bot_connects: bo.connects, bot_last: bo.last, bot_days_ago: bo.last ? daysAgo(bo.last) : null,
@@ -867,6 +872,7 @@ dash.draw('k-hyper', cardNum('tier_hyper'));
 dash.draw('k-moderate', cardNum('tier_moderate'));
 dash.draw('k-low', cardNum('tier_low'));
 dash.draw('k-inactive', cardNum('tier_inactive'));
+dash.draw('k-new', cardNum('tier_new'));
 dash.draw('k-nocontact', cardNum('no_contact_7d'));
 dash.draw('k-unreached', cardNum('never_reached'));
 dash.draw('k-nocalls', cardNum('no_calls'));
@@ -874,7 +880,7 @@ dash.draw('k-welcome', cardNum('act_welcome'));
 const ncRedraw = (reset) => {
   if (reset) window.ncState.limit = PAGE;
   dash.draw('rows'); dash.draw('foot'); dash.draw('count'); dash.draw('partner-options'); dash.draw('term-options'); dash.draw('welcome-options'); dash.draw('cohort'); dash.draw('cohort-sub');
-  ['k-all', 'k-hyper', 'k-moderate', 'k-low', 'k-inactive', 'k-nocontact', 'k-unreached', 'k-nocalls', 'k-welcome', 'ins-term', 'cohort-term', 'a-start', 'a-welcome', 'a-quiet', 'a-partners', 'seg-tabs', 'a-start-why', 'a-welcome-why', 'i-total', 'i-canc', 'i-rate', 'i-any', 'i-range',
+  ['k-all', 'k-hyper', 'k-moderate', 'k-low', 'k-inactive', 'k-new', 'k-nocontact', 'k-unreached', 'k-nocalls', 'k-welcome', 'ins-term', 'cohort-term', 'a-start', 'a-welcome', 'a-quiet', 'a-partners', 'seg-tabs', 'a-start-why', 'a-welcome-why', 'i-total', 'i-canc', 'i-rate', 'i-any', 'i-range',
     'ins-timing', 'ins-first_use', 'ins-partner', 'ins-license', 'ins-activation_day', 'ins-week1', 'ins-week2', 'ins-trend'].forEach((n) => dash.draw(n));
 };
 // Team tabs: each team gets the same two views; switching clears the partner, date and call-list picks
@@ -990,7 +996,7 @@ dash.draw('note-bot', (el) => noteBody(el, 'bot_remark', 'bot_row', 'No connecte
   line('txt', r.call_summary || r.feedback_summary || r.issue || r.problems_faced || 'No summary recorded.');
 }));
 
-const SHOW = { a_start: 'act_not_started', a_welcome: 'act_welcome', a_quiet: 'act_quiet', risk: 'cancellation_risk', hyper: 'tier_hyper', moderate: 'tier_moderate', low: 'tier_low', inactive: 'tier_inactive', unreached: 'never_reached', nocalls: 'no_calls', nocontact7: 'no_contact_7d', welcome: 'act_welcome' };
+const SHOW = { a_start: 'act_not_started', a_welcome: 'act_welcome', a_quiet: 'act_quiet', risk: 'cancellation_risk', hyper: 'tier_hyper', moderate: 'tier_moderate', low: 'tier_low', inactive: 'tier_inactive', new: 'tier_new', unreached: 'never_reached', nocalls: 'no_calls', nocontact7: 'no_contact_7d', welcome: 'act_welcome' };
 function ncFiltered(opt = {}) {
   const d = dash.data('customers_view');
   if (d.status !== 'ok') return null;
@@ -1444,7 +1450,7 @@ onCsv('csv-list', (btn) => {
     'Welcome call', 'Week 1 active days', 'Week 2 active days', 'Week 3 active days', 'Week 4 active days', 'Activity tier', 'Active days last 2 weeks',
     'Last connected CLM call', 'CLM days ago', 'CLM connected', 'CLM tries', 'Last connected BOT call', 'BOT days ago', 'BOT connected', 'BOT tries',
     'Not started using', 'Went quiet', 'Never reached', 'No calls', 'No contact in 7 days'];
-  const tier = { hyper: 'Hyper active', moderate: 'Moderate active', low: 'Low active', inactive: 'Inactive' };
+  const tier = { hyper: 'Hyper active', moderate: 'Moderate active', low: 'Low active', inactive: 'Inactive', null: 'First week in progress' };
   const wc = { done: 'Done', pending: 'Pending', overseas: 'Overseas' };
   const body = rows.map((r) => {
     const st = r.week_states.split(',');
